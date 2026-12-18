@@ -19,6 +19,7 @@ import { requireAdmin } from "@/lib/auth";
 import {
   getPjCourseIds,
   listCourses,
+  listRecoveryRequests,
   listUserAccounts,
 } from "@/lib/data";
 import {
@@ -30,7 +31,10 @@ import {
   unlockLoginAction,
   updateAccountAction,
 } from "@/lib/actions/users";
+import { rejectRecoveryRequestAction, resolveRecoveryRequestAction } from "@/lib/actions/recovery";
 import { listLoginLocks, peekRevealBatch } from "@/lib/codes";
+import { RevealedCodesPanel } from "@/components/admin/revealed-codes-panel";
+import { CopyWaButton } from "@/components/admin/copy-wa-button";
 import { ConfirmForm, ModalForm } from "@/components/ui/form";
 import { UserAccountFields } from "@/components/forms/dynamic-fields";
 import {
@@ -69,6 +73,7 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: S
   const counts = { total: accounts.length, admins: accounts.filter((a)=>a.role==='admin').length, pj: accounts.filter((a)=>a.role==='pj').length, mahasiswa: accounts.filter((a)=>a.role==='mahasiswa').length };
   const revealed = params.batch ? peekRevealBatch(params.batch, admin.id) : null;
   const lockedAccounts = await listLoginLocks();
+  const recoveryRequests = await listRecoveryRequests();
   const pjCourseIdsMap = new Map<string, string[]>();
   for (const a of accounts) { if (a.role === 'pj') pjCourseIdsMap.set(a.id, await getPjCourseIds(a.id)); }
 
@@ -80,8 +85,8 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: S
         description="Buat akun admin, PJ, dan mahasiswa. Setiap akun masuk dengan nama pengguna dan satu kode akses yang Anda kelola."
         actions={
           <div className="flex flex-wrap items-center gap-2">
-            <Link href="/admin/kode-akses" className="btn btn-outline">
-              <LockKeyhole size={15} /> Ganti kode saya
+            <Link href="/profil" className="btn btn-outline">
+              <LockKeyhole size={15} /> Kode akses saya
             </Link>
             <ModalForm
               title="Tambah akun pengguna"
@@ -135,16 +140,7 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: S
               <CheckCircle2 size={14} /> Sudah saya simpan
             </a>
           </div>
-          <div className="grid gap-2 p-5 sm:grid-cols-2 lg:grid-cols-3">
-            {revealed.map((code) => (
-              <div key={code.id} className="rounded-xl border border-line bg-surface-2 px-3 py-2.5">
-                <code className="select-all font-mono text-base font-bold tracking-[0.16em] text-ink">
-                  {code.raw}
-                </code>
-                <p className="mt-1 truncate text-[0.66rem] text-muted">{code.note ?? ROLE_LABELS[code.role]}</p>
-              </div>
-            ))}
-          </div>
+          <RevealedCodesPanel codes={revealed} />
         </div>
       ) : null}
 
@@ -154,6 +150,53 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: S
         <StatCard label="PJ" value={counts.pj} hint="Per mata kuliah" icon={KeyRound} tone="warning" />
         <StatCard label="Mahasiswa" value={counts.mahasiswa} hint="Akun peserta" icon={Users} tone="success" />
       </section>
+
+      <div id="permintaan-pemulihan">
+        <SectionCard
+          title="Permintaan lupa kode akses"
+          description="Verifikasi identitas pengguna, lalu buat kode baru. Kode lama tidak pernah ditampilkan."
+          icon={KeyRound}
+        >
+          {recoveryRequests.length ? (
+            <div className="space-y-2">
+              {recoveryRequests.map((r) => {
+                const waTarget = (r.user_phone || r.contact || "").replace(/[^0-9]/g, "");
+                const waMsg = encodeURIComponent("Halo " + r.full_name + ", permintaan pemulihan kode akses Anda sudah diproses. Silakan gunakan kode akses baru yang diberikan admin.");
+                return (
+                  <div key={r.id} className="flex flex-col gap-2 rounded-xl border border-line bg-surface-2/40 px-3.5 py-3 sm:flex-row sm:items-start sm:justify-between">
+                    <div className="min-w-0">
+                      <p className="flex flex-wrap items-center gap-2 text-sm font-semibold text-ink">
+                        {r.full_name}
+                        <Badge tone={r.status === "pending" ? "warning" : r.status === "resolved" ? "success" : "neutral"}>{r.status === "pending" ? "Menunggu" : r.status === "resolved" ? "Selesai" : "Ditolak"}</Badge>
+                        {r.matched ? <Badge tone="primary">Data cocok</Badge> : <Badge tone="danger">Perlu verifikasi</Badge>}
+                      </p>
+                      <p className="mt-0.5 text-[0.7rem] text-muted">Kontak: {r.contact || "—"} {r.user_email ? " · email akun: " + r.user_email : ""} {r.user_phone ? " · WA akun: " + r.user_phone : ""}</p>
+                      <p className="mt-0.5 text-[0.68rem] text-muted">{formatDateTime(r.created_at)} {r.note ? " · " + r.note : ""}</p>
+                    </div>
+                    {r.status === "pending" ? (
+                      <div className="flex flex-wrap gap-1.5">
+                        {r.user_id ? (
+                          <form action={resolveRecoveryRequestAction}>
+                            <input type="hidden" name="request_id" value={r.id} />
+                            <button className="btn btn-primary btn-sm">Buat kode baru</button>
+                          </form>
+                        ) : null}
+                        <form action={rejectRecoveryRequestAction}>
+                          <input type="hidden" name="request_id" value={r.id} />
+                          <button className="btn btn-outline btn-sm">Tolak</button>
+                        </form>
+                        {waTarget ? <a className="btn btn-soft btn-sm" href={"https://wa.me/" + waTarget + "?text=" + waMsg} target="_blank" rel="noreferrer">WhatsApp</a> : null}
+                      </div>
+                    ) : null}
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <p className="flex items-center gap-2 text-xs text-muted"><CheckCircle2 size={14} className="text-success" />Belum ada permintaan pemulihan kode akses.</p>
+          )}
+        </SectionCard>
+      </div>
 
       <div id="keamanan-login">
         <SectionCard
@@ -257,6 +300,7 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: S
                           <div className="min-w-0">
                             <p className="truncate font-medium text-ink">{account.full_name}</p>
                             <p className="truncate text-[0.68rem] text-muted">{account.email}</p>
+                            {(account.phone || account.student_phone) ? <p className="truncate text-[0.64rem] text-muted/80">WA: {account.phone || account.student_phone}</p> : null}
                           </div>
                         </div>
                       </td>
@@ -305,6 +349,7 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: S
                       </td>
                       <td>
                         <div className="flex flex-wrap items-center justify-end gap-1">
+                          <CopyWaButton name={account.full_name} phone={account.phone ?? account.student_phone ?? null} codeHint={account.access_code_hint} />
                           <ModalForm
                             title={`Ubah akun ${account.full_name}`}
                             action={updateAccountAction}
@@ -319,6 +364,7 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: S
                               fullName={account.full_name}
                               nim={account.nim ?? account.student_nim ?? ""}
                               email={account.email.endsWith("@kelas.local") ? "" : account.email}
+                              phone={account.phone ?? account.student_phone ?? ""}
                               courseIds={courseIds}
                               lockRole
                             />
