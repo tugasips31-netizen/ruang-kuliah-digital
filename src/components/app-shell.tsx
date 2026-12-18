@@ -172,7 +172,7 @@ export function AppShell({
     <Link
       href={`/${user.role === "admin" ? "admin" : user.role}`}
       className="flex items-center gap-2.5"
-      onClick={() => setDrawerOpen(false)}
+            onClick={() => setDrawerOpen(false)}
     >
       <span className="grid h-10 w-10 place-items-center rounded-2xl bg-gradient-to-br from-white/25 to-white/5 shadow-inner ring-1 ring-white/15">
         <GraduationCap size={21} strokeWidth={1.8} />
@@ -346,7 +346,7 @@ export function AppShell({
                 >
                   <Bell size={18} />
                   {unreadCount > 0 ? (
-                    <span className="absolute -right-0.5 -top-0.5 grid h-[18px] min-w-[18px] place-items-center rounded-full bg-primary px-1 text-[0.6rem] font-bold text-primary-ink ring-2 ring-bg">
+                                      <span className="absolute -right-0.5 -top-0.5 grid h-[18px] min-w-[18px] place-items-center rounded-full bg-primary px-1 text-[0.6rem] font-bold text-primary-ink ring-2 ring-bg">
                       {unreadCount > 9 ? "9+" : unreadCount}
                     </span>
                   ) : null}
