@@ -190,7 +190,7 @@ export default async function AdminDashboardPage() {
 
           <div className="grid gap-5 md:grid-cols-2">
             <SectionCard
-              title="Tugas terbaru"
+                            title="Tugas terbaru"
               description="Tenggat terdekat lebih dulu."
               icon={ClipboardList}
               action={
