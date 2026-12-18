@@ -156,6 +156,9 @@ export function PushToggle({
 
   const enabled = status === "on";
 
+  // Sembunyikan bila VAPID belum disetel / belum dikonfigurasi agar tampilan bersih.
+  if (!publicKey || status === "unconfigured") return null;
+
   return (
     <div className="space-y-4">
       <div className="flex flex-col gap-3 rounded-2xl border border-line bg-surface-2/60 p-4 sm:flex-row sm:items-center sm:justify-between">
@@ -189,7 +192,6 @@ export function PushToggle({
             busy ||
             status === "checking" ||
             status === "unsupported" ||
-            status === "unconfigured" ||
             status === "denied"
           }
           className={
@@ -219,14 +221,6 @@ export function PushToggle({
           <AlertTriangle size={14} className="mt-0.5 flex-none text-warning" />
           Peramban ini belum mendukung Web Push. Coba Chrome, Edge, atau Firefox
           terbaru.
-        </p>
-      ) : null}
-
-      {status === "unconfigured" ? (
-        <p className="flex items-start gap-2 text-[0.72rem] leading-relaxed text-muted">
-          <AlertTriangle size={14} className="mt-0.5 flex-none text-warning" />
-          Kunci VAPID belum dikonfigurasi di server. Notifikasi dalam aplikasi
-          tetap berjalan. Lihat README bagian Web Push untuk mengaktifkannya.
         </p>
       ) : null}
 
