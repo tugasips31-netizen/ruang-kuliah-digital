@@ -1,213 +1,274 @@
-﻿import "server-only";
+"use server";
 
-import { cookies, headers } from "next/headers";
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { cache } from "react";
+import { revalidatePath } from "next/cache";
+import { randomBytes, randomUUID } from "node:crypto";
 import {
-  createHash,
-  randomBytes,
-  scryptSync,
-  timingSafeEqual,
-} from "node:crypto";
+  createSession,
+  destroySession,
+  ensureThemePreference,
+  getCurrentUser,
+  hashPassword,
+  requireUser,
+  setThemeCookie,
+  userCount,
+} from "@/lib/auth";
 import { must, newId, nowIso, sb } from "@/lib/db";
-import { type Role, homeForRole } from "@/lib/utils";
-import { getTheme, type ThemeId } from "@/lib/themes";
+import {
+  accessCodeHint,
+  generateAccessCode,
+  hashAccessCode,
+  normalizeAccessCode,
+  verifyAccessCode,
+} from "@/lib/access-codes";
+import {
+  clearCodeFailures,
+  clearLoginLock,
+  isCodeAttemptBlocked,
+  isLoginLocked,
+  loginAttemptKey,
+  nameLockKey,
+  putRevealBatch,
+  registerCodeFailure,
+  registerLoginFailure,
+} from "@/lib/codes";
+import { logActivity, notifyAdmins } from "@/lib/notify";
+import { actionError, actionOk, emailError, field, friendlyDbError, validateEmail } from "@/lib/action-utils";
+import type { ActionState } from "@/lib/action-state";
+import { getActiveSemester } from "@/lib/data";
+import { getTheme, isThemeId } from "@/lib/themes";
+import { homeForRole, type Role } from "@/lib/utils";
 
-export const SESSION_COOKIE = "rkd_session";
-export const THEME_COOKIE = "rkd_theme";
-const SESSION_DAYS = 30;
-
-export type SessionUser = {
-  id: string;
-  email: string;
-  full_name: string;
-  role: Role;
-  is_active: number;
-  theme: ThemeId;
-  created_at: string;
-  student_id: string | null;
-  nim: string | null; // own NIM (mahasiswa) / admin view; never expose other users' NIM
-  phone: string | null;
-  access_code_hint: string | null;
-};
-
-export function hashPassword(password: string): string {
-  const salt = randomBytes(16).toString("hex");
-  const hash = scryptSync(password, salt, 64).toString("hex");
-  return `scrypt:${salt}:${hash}`;
-}
-
-export function verifyPassword(password: string, stored: string): boolean {
-  const [scheme, salt, hash] = stored.split(":");
-  if (scheme !== "scrypt" || !salt || !hash) return false;
-  const candidate = scryptSync(password, salt, 64);
-  const expected = Buffer.from(hash, "hex");
-  if (candidate.length !== expected.length) return false;
-  return timingSafeEqual(candidate, expected);
-}
-
-function hashToken(token: string): string {
-  return createHash("sha256").update(token).digest("hex");
-}
-
-async function cookieIsSecure(): Promise<boolean> {
+async function clientIp(): Promise<string> {
   const headerList = await headers();
-  return headerList.get("x-forwarded-proto") === "https";
+  const forwarded = headerList.get("x-forwarded-for");
+  if (forwarded) return forwarded.split(",")[0]?.trim() || "unknown";
+  return headerList.get("x-real-ip") ?? "unknown";
 }
 
-export async function createSession(userId: string): Promise<void> {
-  const token = randomBytes(32).toString("base64url");
-  const expires = new Date(Date.now() + SESSION_DAYS * 86400000);
-  must(
-    await sb().from("sessions").insert({
-      id: newId(),
-      user_id: userId,
-      token_hash: hashToken(token),
-      expires_at: expires.toISOString(),
-      created_at: nowIso(),
-    }),
-    "create session",
-  );
-  const store = await cookies();
-  store.set(SESSION_COOKIE, token, {
-    httpOnly: true,
-    sameSite: "lax",
-    secure: await cookieIsSecure(),
-    path: "/",
-    expires,
-  });
+function sameName(a: string, b: string): boolean {
+  return a.trim().toLowerCase() === b.trim().toLowerCase();
 }
 
-export async function destroySession(): Promise<void> {
-  const store = await cookies();
-  const token = store.get(SESSION_COOKIE)?.value;
-  if (token) {
-    await sb().from("sessions").delete().eq("token_hash", hashToken(token));
+export async function loginAction(_state: ActionState, formData: FormData): Promise<ActionState> {
+  try {
+  const displayName = field(formData, "name", 120);
+  const code = field(formData, "access_code", 40);
+  if (!displayName || !code) return actionError("Nama dan kode akses wajib diisi.");
+
+  const ip = await clientIp();
+  const ipKey = loginAttemptKey(`ip:${displayName}`, ip);
+  if (await isCodeAttemptBlocked(ipKey)) {
+    return actionError("Terlalu banyak percobaan gagal. Coba lagi 15 menit lagi.");
   }
-  store.delete(SESSION_COOKIE);
-}
 
-export async function setThemeCookie(theme: ThemeId): Promise<void> {
-  const store = await cookies();
-  store.set(THEME_COOKIE, theme, {
-    httpOnly: false,
-    sameSite: "lax",
-    secure: await cookieIsSecure(),
-    path: "/",
-    maxAge: 60 * 60 * 24 * 365,
-  });
-}
+  const { data: users } = await sb().from("users").select("id, full_name, role, is_active, access_code_hash, access_code_disabled").ilike("full_name", displayName);
+  const matches = ((users ?? []) as Array<{ id: string; full_name: string; role: Role; is_active: boolean; access_code_hash: string | null; access_code_disabled: boolean }>).filter((u) => sameName(u.full_name, displayName));
 
-export const getCurrentUser = cache(async (): Promise<SessionUser | null> => {
-  const store = await cookies();
-  const token = store.get(SESSION_COOKIE)?.value;
-  if (!token) return null;
-
-  const { data, error } = await sb()
-    .from("sessions")
-    .select(
-      "expires_at, user:users!sessions_user_id_fkey(id, email, full_name, role, is_active, created_at, phone, access_code_hint, theme_preferences(theme), students(id, nim, phone))",
-    )
-    .eq("token_hash", hashToken(token))
-    .maybeSingle();
-
-  if (error || !data) return null;
-
-  const rawUser = data.user as unknown as {
-    id: string;
-    email: string;
-    full_name: string;
-    role: Role;
-    is_active: boolean;
-    created_at: string;
-    phone: string | null;
-    access_code_hint: string | null;
-    theme_preferences: { theme: string | null } | { theme: string | null }[] | null;
-    students: { id: string; nim: string | null; phone: string | null } | { id: string; nim: string | null; phone: string | null }[] | null;
-  } | null;
-  if (!rawUser) return null;
-
-  if (new Date(data.expires_at).getTime() < Date.now()) {
-    await sb().from("sessions").delete().eq("token_hash", hashToken(token));
-    return null;
+  if (matches.length === 0) {
+    await registerCodeFailure(ipKey);
+    return actionError("Nama atau kode akses salah.");
   }
-  if (!rawUser.is_active) return null;
 
-  const themePref = Array.isArray(rawUser.theme_preferences)
-    ? rawUser.theme_preferences[0]
-    : rawUser.theme_preferences;
-  const student = Array.isArray(rawUser.students) ? rawUser.students[0] : rawUser.students;
+  const normalized = normalizeAccessCode(code);
+  if (!normalized) {
+    await registerCodeFailure(ipKey);
+    return actionError("Format kode akses tidak valid.");
+  }
 
-  return {
-    id: rawUser.id,
-    email: rawUser.email,
-    full_name: rawUser.full_name,
-    role: rawUser.role,
-    is_active: rawUser.is_active ? 1 : 0,
-    created_at: rawUser.created_at,
-    student_id: student?.id ?? null,
-    // NIM visible to admin and to the mahasiswa themselves (own profile). Never exposed for other users.
-    nim: (rawUser.role === "admin" || rawUser.role === "mahasiswa") ? (student?.nim ?? null) : null,
-    phone: rawUser.phone ?? student?.phone ?? null,
-    access_code_hint: rawUser.access_code_hint,
-    theme: getTheme(themePref?.theme),
-  };
-});
+  const nameKey = nameLockKey(displayName);
+  const nameLocked = matches.length > 1 && await isLoginLocked(nameKey);
+  if (nameLocked) {
+    return actionError("Akun dengan nama ini dikunci karena terlalu banyak percobaan salah. Hubungi admin untuk membuka kunci.");
+  }
 
-export async function requireUser(): Promise<SessionUser> {
+  // find matching user by code
+  let matched: typeof matches[number] | null = null;
+  for (const u of matches) {
+    if (!u.access_code_hash || u.access_code_disabled) continue;
+    if (verifyAccessCode(normalized, u.access_code_hash)) { matched = u; break; }
+  }
+
+  if (!matched) {
+    await registerCodeFailure(ipKey);
+    // record failures for candidates (or name lock for ambiguous)
+    if (matches.length === 1) {
+      const u = matches[0];
+      const result = await registerLoginFailure(u.id, u.full_name);
+      if (result.justLocked) {
+        await notifyAdmins({ title: "Akun terkunci", message: `${u.full_name} terkunci setelah ${result.attempts} kali salah kode.`, type: "warning", link: "/admin/pengguna" });
+      }
+      if (result.locked) return actionError("Akun ini dikunci karena terlalu banyak percobaan salah. Hubungi admin untuk membuka kunci.");
+    } else {
+      const result = await registerLoginFailure(nameKey, displayName);
+      if (result.justLocked) {
+        await notifyAdmins({ title: "Login nama ganda dikunci", message: `Nama "${displayName}" dikunci setelah percobaan kode salah berulang.`, type: "warning", link: "/admin/pengguna" });
+      }
+      if (result.locked) return actionError("Akun dengan nama ini dikunci karena terlalu banyak percobaan salah. Hubungi admin untuk membuka kunci.");
+    }
+    return actionError("Nama atau kode akses salah.");
+  }
+
+  if (!matched.is_active) return actionError("Akun ini nonaktif. Hubungi admin.");
+  if (await isLoginLocked(matched.id)) {
+    return actionError("Akun ini dikunci karena terlalu banyak percobaan salah. Hubungi admin untuk membuka kunci.");
+  }
+
+  await clearCodeFailures(ipKey);
+  await clearLoginLock(matched.id);
+  await clearLoginLock(nameKey);
+  await ensureThemePreference(matched.id);
+  await createSession(matched.id);
+  await logActivity(matched.id, "login", "user", matched.id, matched.full_name);
+  redirect(homeForRole(matched.role));
+  } catch (e: any) {
+    // rethrow Next redirect/notFound
+    if (e && typeof e === 'object' && ('digest' in e) && String((e as any).digest).startsWith('NEXT_')) throw e;
+    console.error('[loginAction] error', e?.stack || e);
+    return actionError('Gagal masuk: ' + (e?.message || 'unknown error'));
+  }
+}
+
+export async function logoutAction(): Promise<void> {
   const user = await getCurrentUser();
-  if (!user) redirect("/login");
-  return user;
+  if (user) await logActivity(user.id, "logout", "user", user.id, user.full_name);
+  await destroySession();
+  redirect("/login");
 }
 
-export async function requireRole(...roles: Role[]): Promise<SessionUser> {
+export async function setThemeAction(formData: FormData): Promise<void> {
   const user = await requireUser();
-  if (!roles.includes(user.role)) {
-    redirect(homeForRole(user.role));
+  const theme = field(formData, "theme", 30);
+  if (!isThemeId(theme)) return;
+  const next = getTheme(theme);
+  const now = nowIso();
+  const { data: existing } = await sb().from("theme_preferences").select("user_id").eq("user_id", user.id).maybeSingle();
+  if (existing) {
+    await sb().from("theme_preferences").update({ theme: next, updated_at: now }).eq("user_id", user.id);
+  } else {
+    await sb().from("theme_preferences").insert({ user_id: user.id, theme: next, updated_at: now });
   }
-  return user;
+  await setThemeCookie(next);
+  revalidatePath("/", "layout");
 }
 
-export async function requireAdmin(): Promise<SessionUser> {
-  return requireRole("admin");
+export async function bootstrapAction(_state: ActionState, formData: FormData): Promise<ActionState> {
+  const count = await userCount();
+  if (count > 0) return actionError("Setup awal sudah dilakukan. Silakan masuk.");
+
+  const fullName = field(formData, "full_name", 120);
+  const email = field(formData, "email", 120).toLowerCase();
+  const nim = field(formData, "nim", 40) || null;
+  if (!fullName) return actionError("Nama wajib diisi.");
+  if (!email || !validateEmail(email)) return actionError("Email tidak valid.");
+
+  const generated = generateAccessCode();
+  const adminId = newId();
+  const now = nowIso();
+  const semesterId = newId();
+
+  const { error: userErr } = await sb().from("users").insert({
+    id: adminId, email, password_hash: hashPassword(randomBytes(24).toString("hex")),
+    full_name: fullName, role: "admin", is_active: true, nim,
+    access_code_hash: generated.hash, access_code_hint: generated.hint,
+    access_code_updated_at: now, access_code_disabled: false, created_at: now, updated_at: now,
+  });
+  if (userErr) return actionError(friendlyDbError(userErr));
+
+  await sb().from("theme_preferences").insert({ user_id: adminId, theme: "lavender", updated_at: now });
+  await sb().from("semesters").insert({ id: semesterId, name: "Semester Aktif", is_active: true, created_at: now });
+  await logActivity(adminId, "bootstrap", "user", adminId, fullName);
+
+  const batchId = randomUUID();
+  putRevealBatch(batchId, adminId, [{ id: adminId, raw: generated.raw, role: "admin", course_name: null, note: fullName }]);
+  await createSession(adminId);
+  redirect(`/admin/pengguna?reveal=${batchId}&new=1`);
 }
 
-export async function requirePj(): Promise<SessionUser> {
-  return requireRole("pj");
+export async function setupInitialAccessAction(_state: ActionState, formData: FormData): Promise<ActionState> {
+  // Alias of bootstrap for older form
+  return bootstrapAction(_state, formData);
 }
 
-export async function requireStudent(): Promise<SessionUser> {
-  return requireRole("mahasiswa");
+export async function setupAction(state: ActionState, formData: FormData): Promise<ActionState> { return bootstrapAction(state, formData); }
+export async function saveThemeAction(theme: string): Promise<{ ok: boolean; message: string }> {
+  const user = await requireUser();
+  if (!isThemeId(theme)) return { ok: false, message: "Tema tidak dikenal." };
+  const next = getTheme(theme);
+  const now = nowIso();
+  const { data: existing } = await sb().from("theme_preferences").select("user_id").eq("user_id", user.id).maybeSingle();
+  if (existing) {
+    await sb().from("theme_preferences").update({ theme: next, updated_at: now }).eq("user_id", user.id);
+  } else {
+    await sb().from("theme_preferences").insert({ user_id: user.id, theme: next, updated_at: now });
+  }
+  await setThemeCookie(next);
+  revalidatePath("/", "layout");
+  return { ok: true, message: "" };
 }
 
-export async function userCount(): Promise<number> {
-  const { count } = await sb().from("users").select("id", { count: "exact", head: true });
-  return count ?? 0;
+export async function changeOwnAccessCodeAction(): Promise<void> {
+  const user = await requireUser();
+  const code = generateAccessCode();
+  const now = nowIso();
+  const { error } = await sb().from("users").update({
+    access_code_hash: code.hash,
+    access_code_hint: code.hint,
+    access_code_updated_at: now,
+    access_code_disabled: false,
+    updated_at: now,
+  }).eq("id", user.id);
+  if (error) throw new Error(friendlyDbError(error));
+  await clearLoginLock(user.id);
+  await logActivity(user.id, "self_reset_access_code", "user", user.id, user.full_name);
+  const batchId = randomUUID();
+  putRevealBatch(batchId, user.id, [{ id: user.id, raw: code.raw, role: user.role, course_name: null, note: user.full_name }]);
+  redirect(`/profil?reveal=${batchId}`);
 }
 
-export async function ensureThemePreference(userId: string): Promise<void> {
-  await sb()
-    .from("theme_preferences")
-    .upsert(
-      { user_id: userId, theme: "lavender", updated_at: nowIso() },
-      { onConflict: "user_id", ignoreDuplicates: true },
-    );
-}
+export async function updateProfileAction(state: ActionState, formData: FormData): Promise<ActionState> {
+  const user = await requireUser();
+  // Users may not change their own role/access. Name is kept editable as profile display name,
+  // but we keep it consistent across user/student records.
+  const fullName = field(formData, "full_name", 150);
+  const email = field(formData, "email", 150).toLowerCase();
+  const phone = field(formData, "phone", 40);
+  const nim = field(formData, "nim", 40).toUpperCase();
+  if (!fullName) return actionError("Nama wajib diisi.");
+  const emailErr = emailError(email);
+  if (emailErr) return actionError(emailErr);
 
-export async function activeThemeForUser(userId: string): Promise<ThemeId> {
-  const { data } = await sb()
-    .from("theme_preferences")
-    .select("theme")
-    .eq("user_id", userId)
-    .maybeSingle();
-  return getTheme(data?.theme);
-}
+  const now = nowIso();
+  const userPatch: Record<string, unknown> = { full_name: fullName, email, phone: phone || null, updated_at: now };
+  if (user.role === "mahasiswa") {
+    // NIM belongs to the mahasiswa's own profile; admins manage others via admin panel.
+    if (nim) {
+      const { data: nimOwner } = await sb().from("users").select("id").eq("nim", nim).neq("id", user.id).maybeSingle();
+      if (nimOwner) return actionError("NIM tersebut sudah dipakai akun lain.");
+      const { data: stuOwner } = await sb().from("students").select("id, user_id").eq("nim", nim).neq("user_id", user.id).maybeSingle();
+      if (stuOwner && (stuOwner as { user_id?: string | null }).user_id && (stuOwner as { user_id?: string | null }).user_id !== user.id) {
+        return actionError("NIM tersebut sudah dipakai data mahasiswa lain.");
+      }
+      userPatch.nim = nim;
+    }
+  }
 
-export async function activeSessionsForUser(userId: string): Promise<number> {
-  const { count } = await sb()
-    .from("sessions")
-    .select("id", { count: "exact", head: true })
-    .eq("user_id", userId)
-    .gt("expires_at", nowIso());
-  return count ?? 0;
+  const { error } = await sb().from("users").update(userPatch).eq("id", user.id);
+  if (error) return actionError(friendlyDbError(error));
+
+  // Keep linked student record in sync (mahasiswa only has student row usually).
+  const studentPatch: Record<string, unknown> = { name: fullName, email, updated_at: now };
+  if (phone !== undefined) studentPatch.phone = phone || null;
+  if (user.role === "mahasiswa" && nim) studentPatch.nim = nim;
+  if (user.student_id) {
+    await sb().from("students").update(studentPatch).eq("id", user.student_id);
+  } else {
+    await sb().from("students").update(studentPatch).eq("user_id", user.id);
+  }
+
+  await logActivity(user.id, "profile_update", "user", user.id, fullName);
+  refresh();
+  return actionOk("Profil berhasil diperbarui.");
 }
+function refresh() { revalidatePath("/", "layout"); }
