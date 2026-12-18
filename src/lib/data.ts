@@ -545,7 +545,7 @@ export async function getCourseAttendanceTotals(courseId: string): Promise<{ mee
 }
 
 export async function getAttendanceOverview(semesterId?: string): Promise<Array<{ course_id: string; course_name: string; meetings: number; hadir: number; izin: number; sakit: number; alfa: number; records: number; present: number }>> {
-  let q = await sb().from("courses").select("id, name");
+  let q = sb().from("courses").select("id, name");
   if (semesterId) q = q.eq("semester_id", semesterId);
   const { data: courses } = await q.order("name");
   const result = [];
@@ -706,7 +706,6 @@ export async function getPresentation(id: string): Promise<PresentationRow | und
     execution_notes: (r.execution_notes as string | null) ?? null, created_at: r.created_at as string, updated_at: r.updated_at as string,
   };
 }
-
 export async function listAnnouncements(options?: { courseId?: string | null; limit?: number; includeGlobal?: boolean; search?: string }): Promise<AnnouncementRow[]> {
   let query = sb().from("announcements").select("*, course:courses(name), creator:users!announcements_created_by_fkey(full_name)");
   if (options?.courseId !== undefined) {
