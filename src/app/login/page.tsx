@@ -35,7 +35,7 @@ export default async function LoginPage() {
       footer={
         <div className="space-y-3">
           <div className="rounded-xl border border-line bg-surface-2/60 px-3.5 py-2.5 text-center text-[0.72rem] leading-relaxed text-muted">
-            Lupa kode akses? Hubungi admin / sekretaris kelas untuk mereset.
+            Lupa kode akses? <a className="font-semibold text-primary hover:underline" href="/lupa-kode-akses">Ajukan pemulihan</a> (admin akan verifikasi).
           </div>
           <SupabaseStatusLine status={supabaseStatus} />
         </div>
