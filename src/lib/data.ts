@@ -1,4 +1,4 @@
-﻿import "server-only";
+import "server-only";
 
 import { PENDING_NIM_PREFIX, sb } from "@/lib/db";
 import type { SessionUser } from "@/lib/auth";
@@ -151,6 +151,7 @@ export type UserAccountRow = {
   full_name: string;
   email: string;
   nim: string | null;
+  phone: string | null;
   role: Role;
   is_active: number;
   access_code_hint: string | null;
@@ -159,6 +160,7 @@ export type UserAccountRow = {
   created_at: string;
   student_id: string | null;
   student_nim: string | null;
+  student_phone: string | null;
   pj_course_count: number;
   course_count?: number;
 };
@@ -182,6 +184,22 @@ export type ActivityRow = {
   entity_id: string | null;
   description: string | null;
   created_at: string;
+};
+
+export type RecoveryRequestRow = {
+  id: string;
+  user_id: string | null;
+  full_name: string;
+  contact: string | null;
+  matched: boolean;
+  status: "pending" | "resolved" | "rejected";
+  note: string | null;
+  resolved_by: string | null;
+  created_at: string;
+  resolved_at: string | null;
+  user_name: string | null;
+  user_email: string | null;
+  user_phone: string | null;
 };
 
 function publicNim(value: string | null | undefined): string | null {
@@ -298,7 +316,7 @@ export async function getPjCourseIds(userId: string): Promise<string[]> {
 }
 
 export async function listUserAccounts(search?: string): Promise<UserAccountRow[]> {
-  let query = sb().from("users").select("id, full_name, email, nim, role, is_active, access_code_hint, access_code_disabled, access_code_updated_at, created_at");
+  let query = sb().from("users").select("id, full_name, email, nim, phone, role, is_active, access_code_hint, access_code_disabled, access_code_updated_at, created_at");
   const q = search?.trim();
   if (q) query = query.or(`full_name.ilike.%${q}%,nim.ilike.%${q}%,email.ilike.%${q}%`);
   const { data } = await query.order("full_name");
@@ -306,13 +324,13 @@ export async function listUserAccounts(search?: string): Promise<UserAccountRow[
   if (rows.length === 0) return [];
   const ids = rows.map((r) => r.id as string);
   const [{ data: students }, { data: assignments }, { data: enrolls }] = await Promise.all([
-    sb().from("students").select("id, user_id, nim").in("user_id", ids),
+    sb().from("students").select("id, user_id, nim, phone").in("user_id", ids),
     sb().from("pj_assignments").select("user_id, course_id").in("user_id", ids),
     sb().from("course_students").select("student_id").in("student_id", ids),
   ]);
-  const studentByUser = new Map<string, { id: string; nim: string | null }>();
-  for (const st of (students ?? []) as Array<{ id: string; user_id: string | null; nim: string | null }>) {
-    if (st.user_id) studentByUser.set(st.user_id, { id: st.id, nim: publicNim(st.nim) });
+  const studentByUser = new Map<string, { id: string; nim: string | null; phone: string | null }>();
+  for (const st of (students ?? []) as Array<{ id: string; user_id: string | null; nim: string | null; phone: string | null }>) {
+    if (st.user_id) studentByUser.set(st.user_id, { id: st.id, nim: publicNim(st.nim), phone: (st.phone as string | null) ?? null });
   }
   const pjCount = new Map<string, number>();
   for (const a of (assignments ?? []) as Array<{ user_id: string }>) pjCount.set(a.user_id, (pjCount.get(a.user_id) ?? 0) + 1);
@@ -325,6 +343,7 @@ export async function listUserAccounts(search?: string): Promise<UserAccountRow[
       full_name: r.full_name as string,
       email: (r.email as string | null) ?? "",
       nim: publicNim(r.nim as string | null) ?? st?.nim ?? null,
+      phone: (r.phone as string | null) ?? st?.phone ?? null,
       role: (r.role as Role) ?? "mahasiswa",
       is_active: boolInt(r.is_active),
       access_code_hint: (r.access_code_hint as string | null) ?? null,
@@ -333,9 +352,10 @@ export async function listUserAccounts(search?: string): Promise<UserAccountRow[
       created_at: r.created_at as string,
       student_id: st?.id ?? null,
       student_nim: st?.nim ?? null,
+      student_phone: st?.phone ?? null,
       pj_course_count: pjCount.get(r.id as string) ?? 0,
-      course_count: courseCount.get(st?.id ?? "") ?? 0,
-    } as UserAccountRow;
+      course_count: st ? (courseCount.get(st.id) ?? 0) : 0,
+    };
   });
 }
 
@@ -510,7 +530,6 @@ export async function getCourseAttendanceSummary(courseId: string, options?: { i
   }
   return students.map((s) => ({ student_id: s.id, nim: options?.includeNim === false ? null : publicNim(s.nim), name: s.name, ...(byStudent.get(s.id) ?? { hadir: 0, izin: 0, sakit: 0, alfa: 0, sessions: 0 }) })).sort((a, b) => a.name.localeCompare(b.name, "id"));
 }
-
 export async function getCourseAttendanceTotals(courseId: string): Promise<{ meetings: number; hadir: number; izin: number; sakit: number; alfa: number; total: number; records: number; present: number }> {
   const { data: meetings } = await sb().from("meetings").select("id").eq("course_id", courseId);
   const meetingIds = ((meetings ?? []) as Array<{ id: string }>).map((m) => m.id);
@@ -526,7 +545,7 @@ export async function getCourseAttendanceTotals(courseId: string): Promise<{ mee
 }
 
 export async function getAttendanceOverview(semesterId?: string): Promise<Array<{ course_id: string; course_name: string; meetings: number; hadir: number; izin: number; sakit: number; alfa: number; records: number; present: number }>> {
-  let q = sb().from("courses").select("id, name");
+  let q = await sb().from("courses").select("id, name");
   if (semesterId) q = q.eq("semester_id", semesterId);
   const { data: courses } = await q.order("name");
   const result = [];
@@ -876,4 +895,62 @@ export async function listStudents(): Promise<Array<StudentRow & { course_count:
       course_count: cc.get(r.id as string) ?? 0,
     };
   });
+}
+
+export async function listRecoveryRequests(): Promise<RecoveryRequestRow[]> {
+  try {
+    const { data, error } = await sb()
+      .from("access_code_recovery_requests")
+      .select("id, user_id, full_name, contact, matched, status, note, resolved_by, created_at, resolved_at, user:users!access_code_recovery_requests_user_id_fkey(full_name, email, phone)")
+      .order("created_at", { ascending: false })
+      .limit(50);
+    if (error) return [];
+    return ((data ?? []) as Array<Record<string, unknown>>).map((r) => {
+      const u = one(r.user as any) as { full_name?: string; email?: string; phone?: string } | null;
+      return {
+        id: r.id as string,
+        user_id: (r.user_id as string | null) ?? null,
+        full_name: r.full_name as string,
+        contact: (r.contact as string | null) ?? null,
+        matched: Boolean(r.matched),
+        status: (r.status as RecoveryRequestRow["status"]) ?? "pending",
+        note: (r.note as string | null) ?? null,
+        resolved_by: (r.resolved_by as string | null) ?? null,
+        created_at: r.created_at as string,
+        resolved_at: (r.resolved_at as string | null) ?? null,
+        user_name: u?.full_name ?? null,
+        user_email: u?.email ?? null,
+        user_phone: u?.phone ?? null,
+      };
+    });
+  } catch {
+    return [];
+  }
+}
+
+
+export type NotificationPrefs = {
+  push_enabled: boolean;
+  task_reminders: boolean;
+  announcements: boolean;
+  schedule_changes: boolean;
+  attendance_reminders: boolean;
+  recovery_alerts: boolean;
+};
+
+export async function getNotificationPreferences(userId: string): Promise<NotificationPrefs> {
+  const defaults: NotificationPrefs = { push_enabled: true, task_reminders: true, announcements: true, schedule_changes: true, attendance_reminders: true, recovery_alerts: true };
+  try {
+    const { data, error } = await sb().from("notification_preferences").select("*").eq("user_id", userId).maybeSingle();
+    if (error || !data) return defaults;
+    const r = data as Record<string, unknown>;
+    return {
+      push_enabled: Boolean(r.push_enabled ?? true),
+      task_reminders: Boolean(r.task_reminders ?? true),
+      announcements: Boolean(r.announcements ?? true),
+      schedule_changes: Boolean(r.schedule_changes ?? true),
+      attendance_reminders: Boolean(r.attendance_reminders ?? true),
+      recovery_alerts: Boolean(r.recovery_alerts ?? true),
+    };
+  } catch { return defaults; }
 }
