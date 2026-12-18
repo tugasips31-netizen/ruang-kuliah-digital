@@ -185,7 +185,7 @@ export default async function PjDashboardPage() {
       <div className="grid gap-5 xl:grid-cols-3">
         <div className="min-w-0 space-y-5 xl:col-span-2">
           <SectionCard
-            title="Mata kuliah saya"
+                        title="Mata kuliah saya"
             description="Kelas yang Anda kelola pada semester ini."
             icon={BookOpen}
             action={<Link href="/pj/mata-kuliah" className="link text-xs">Semua</Link>}
