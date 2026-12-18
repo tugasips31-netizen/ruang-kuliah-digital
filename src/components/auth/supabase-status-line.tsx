@@ -6,14 +6,13 @@ import type { SupabaseStatus } from "@/lib/supabase/status";
  * the access-code login flow (the local database is still the auth source).
  */
 export function SupabaseStatusLine({ status }: { status: SupabaseStatus }) {
+  // Jangan tampilkan status gagal jangkau agar form login tetap bersih saat presentasi.
+  if (status === "unreachable") return null;
+
   const view = {
     connected: {
       dot: "bg-success",
       label: "Supabase terhubung",
-    },
-    unreachable: {
-      dot: "bg-warning",
-      label: "Supabase belum dapat dijangkau",
     },
     unconfigured: {
       dot: "bg-muted/50",
