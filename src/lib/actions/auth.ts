@@ -207,15 +207,67 @@ export async function saveThemeAction(theme: string): Promise<{ ok: boolean; mes
   revalidatePath("/", "layout");
   return { ok: true, message: "" };
 }
+
+export async function changeOwnAccessCodeAction(): Promise<void> {
+  const user = await requireUser();
+  const code = generateAccessCode();
+  const now = nowIso();
+  const { error } = await sb().from("users").update({
+    access_code_hash: code.hash,
+    access_code_hint: code.hint,
+    access_code_updated_at: now,
+    access_code_disabled: false,
+    updated_at: now,
+  }).eq("id", user.id);
+  if (error) throw new Error(friendlyDbError(error));
+  await clearLoginLock(user.id);
+  await logActivity(user.id, "self_reset_access_code", "user", user.id, user.full_name);
+  const batchId = randomUUID();
+  putRevealBatch(batchId, user.id, [{ id: user.id, raw: code.raw, role: user.role, course_name: null, note: user.full_name }]);
+  redirect(`/profil?reveal=${batchId}`);
+}
+
 export async function updateProfileAction(state: ActionState, formData: FormData): Promise<ActionState> {
   const user = await requireUser();
+  // Users may not change their own role/access. Name is kept editable as profile display name,
+  // but we keep it consistent across user/student records.
   const fullName = field(formData, "full_name", 150);
   const email = field(formData, "email", 150).toLowerCase();
+  const phone = field(formData, "phone", 40);
+  const nim = field(formData, "nim", 40).toUpperCase();
   if (!fullName) return actionError("Nama wajib diisi.");
   const emailErr = emailError(email);
   if (emailErr) return actionError(emailErr);
-  await sb().from("users").update({ full_name: fullName, email, updated_at: nowIso() }).eq("id", user.id);
-  await sb().from("students").update({ name: fullName, email, updated_at: nowIso() }).eq("user_id", user.id);
+
+  const now = nowIso();
+  const userPatch: Record<string, unknown> = { full_name: fullName, email, phone: phone || null, updated_at: now };
+  if (user.role === "mahasiswa") {
+    // NIM belongs to the mahasiswa's own profile; admins manage others via admin panel.
+    if (nim) {
+      const { data: nimOwner } = await sb().from("users").select("id").eq("nim", nim).neq("id", user.id).maybeSingle();
+      if (nimOwner) return actionError("NIM tersebut sudah dipakai akun lain.");
+      const { data: stuOwner } = await sb().from("students").select("id, user_id").eq("nim", nim).neq("user_id", user.id).maybeSingle();
+      if (stuOwner && (stuOwner as { user_id?: string | null }).user_id && (stuOwner as { user_id?: string | null }).user_id !== user.id) {
+        return actionError("NIM tersebut sudah dipakai data mahasiswa lain.");
+      }
+      userPatch.nim = nim;
+    }
+  }
+
+  const { error } = await sb().from("users").update(userPatch).eq("id", user.id);
+  if (error) return actionError(friendlyDbError(error));
+
+  // Keep linked student record in sync (mahasiswa only has student row usually).
+  const studentPatch: Record<string, unknown> = { name: fullName, email, updated_at: now };
+  if (phone !== undefined) studentPatch.phone = phone || null;
+  if (user.role === "mahasiswa" && nim) studentPatch.nim = nim;
+  if (user.student_id) {
+    await sb().from("students").update(studentPatch).eq("id", user.student_id);
+  } else {
+    await sb().from("students").update(studentPatch).eq("user_id", user.id);
+  }
+
+  await logActivity(user.id, "profile_update", "user", user.id, fullName);
   refresh();
   return actionOk("Profil berhasil diperbarui.");
 }
