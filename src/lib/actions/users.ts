@@ -80,6 +80,7 @@ export async function createAccountAction(_state: ActionState, formData: FormDat
   const admin = await requireAdmin();
   const fullName = field(formData, "full_name", 150);
   const nim = field(formData, "nim", 40).toUpperCase() || null;
+  const phone = optionalField(formData, "phone", 40);
   const emailInput = optionalField(formData, "email", 160);
   const role = readRole(formData);
   const courseIds = readCourseIds(formData);
@@ -107,7 +108,7 @@ export async function createAccountAction(_state: ActionState, formData: FormDat
   try {
     const { error: insErr } = await sb().from("users").insert({
       id: userId, email, password_hash: "disabled", full_name: fullName, role,
-      is_active: true, nim, access_code_hash: accessCode.hash, access_code_hint: accessCode.hint,
+      is_active: true, nim, phone, access_code_hash: accessCode.hash, access_code_hint: accessCode.hint,
       access_code_updated_at: now, access_code_disabled: false, created_at: now, updated_at: now,
     });
     if (insErr) throw insErr;
@@ -122,12 +123,12 @@ export async function createAccountAction(_state: ActionState, formData: FormDat
           // unlink old owner
           await sb().from("students").update({ user_id: null, updated_at: now }).eq("id", inStudents.id);
         }
-        await sb().from("students").update({ user_id: userId, name: fullName, nim: nim || inStudents.nim, email, updated_at: now }).eq("id", inStudents.id);
+        await sb().from("students").update({ user_id: userId, name: fullName, nim: nim || inStudents.nim, email, phone, updated_at: now }).eq("id", inStudents.id);
         await enrollStudent(inStudents.id, courseIds);
       } else {
         const studentId = newId();
         const { error: sErr } = await sb().from("students").insert({
-          id: studentId, user_id: userId, nim: nim || pendingNim(), name: fullName, email, created_at: now, updated_at: now,
+          id: studentId, user_id: userId, nim: nim || pendingNim(), name: fullName, email, phone, created_at: now, updated_at: now,
         });
         if (sErr) throw sErr;
         await enrollStudent(studentId, courseIds);
@@ -162,6 +163,7 @@ export async function updateAccountAction(_state: ActionState, formData: FormDat
 
   const fullName = field(formData, "full_name", 150);
   const nim = field(formData, "nim", 40).toUpperCase();
+  const phone = optionalField(formData, "phone", 40);
   const emailInput = optionalField(formData, "email", 160);
   const email = (emailInput?.toLowerCase() ?? (existing.email as string));
   const courseIds = readCourseIds(formData);
@@ -172,13 +174,13 @@ export async function updateAccountAction(_state: ActionState, formData: FormDat
   if (nim && await nimClash(nim, userId)) return actionError("NIM tersebut sudah terdaftar.");
 
   try {
-    const { error } = await sb().from("users").update({ full_name: fullName, nim: nim || null, email, updated_at: nowIso() }).eq("id", userId);
+    const { error } = await sb().from("users").update({ full_name: fullName, nim: nim || null, email, phone, updated_at: nowIso() }).eq("id", userId);
     if (error) throw error;
 
     if (existing.role === "mahasiswa") {
       const { data: student } = await sb().from("students").select("id, nim").eq("user_id", userId).maybeSingle();
       if (student) {
-        await sb().from("students").update({ name: fullName, nim: nim || (student.nim as string) || pendingNim(), email, updated_at: nowIso() }).eq("id", student.id);
+        await sb().from("students").update({ name: fullName, nim: nim || (student.nim as string) || pendingNim(), email, phone, updated_at: nowIso() }).eq("id", student.id);
         // if course_ids were submitted (field present) replace enrollments
         if (formData.has("course_ids") || courseIds.length > 0) {
           await sb().from("course_students").delete().eq("student_id", student.id);
