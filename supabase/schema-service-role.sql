@@ -32,6 +32,8 @@ create table if not exists public.users (
     check (role in ('admin', 'pj', 'mahasiswa')),
   is_active boolean not null default true,
   nim text,
+  phone text,
+  avatar_url text,
   access_code_hash text unique,
   access_code_hint text,
   access_code_updated_at timestamptz,
@@ -67,6 +69,8 @@ alter table public.users add column if not exists access_code_hash text;
 alter table public.users add column if not exists access_code_hint text;
 alter table public.users add column if not exists access_code_updated_at timestamptz;
 alter table public.users add column if not exists access_code_disabled boolean not null default false;
+alter table public.users add column if not exists phone text;
+alter table public.users add column if not exists avatar_url text;
 create unique index if not exists idx_users_access_code
   on public.users(access_code_hash) where access_code_hash is not null;
 
@@ -150,7 +154,7 @@ create table if not exists public.pj_assignment_history (
   assigned_by uuid,
   ended_by uuid,
   started_at timestamptz not null default now(),
-  ended_at timestamptz,
+    ended_at timestamptz,
   created_at timestamptz not null default now()
 );
 create index if not exists idx_pj_history_course
@@ -306,7 +310,7 @@ create table if not exists public.activity_logs (
   entity_id text,
   description text,
   created_at timestamptz not null default now()
-);
+  );
 create index if not exists idx_activity_created on public.activity_logs(created_at);
 
 -- ---------------------------------------------------------------------------
@@ -366,6 +370,34 @@ create table if not exists public.push_subscriptions (
 );
 create index if not exists idx_push_user on public.push_subscriptions(user_id);
 
+-- Recovery requests for forgotten access codes (no old code stored/revealed)
+create table if not exists public.access_code_recovery_requests (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid references public.users(id) on delete set null,
+  full_name text not null,
+  contact text,
+  matched boolean not null default false,
+  status text not null default 'pending' check (status in ('pending','resolved','rejected')),
+  note text,
+  resolved_by uuid references public.users(id) on delete set null,
+  resolved_at timestamptz,
+  created_at timestamptz not null default now()
+);
+create index if not exists idx_recovery_status on public.access_code_recovery_requests(status, created_at desc);
+create index if not exists idx_recovery_user on public.access_code_recovery_requests(user_id);
+
+-- Per-user notification preferences (in-app/push category toggles)
+create table if not exists public.notification_preferences (
+  user_id uuid primary key references public.users(id) on delete cascade,
+  push_enabled boolean not null default true,
+  task_reminders boolean not null default true,
+  announcements boolean not null default true,
+  schedule_changes boolean not null default true,
+  attendance_reminders boolean not null default true,
+  recovery_alerts boolean not null default true,
+  updated_at timestamptz not null default now()
+);
+
 -- ---------------------------------------------------------------------------
 -- updated_at triggers (parity with the SQLite build)
 -- ---------------------------------------------------------------------------
@@ -402,7 +434,8 @@ begin
     'pj_assignments','pj_assignment_history','course_students','meetings',
     'attendance','meeting_notes','files','tasks','presentations','announcements',
     'materials','notifications','activity_logs','registration_codes',
-    'code_attempts','login_locks','pj_reminders','push_subscriptions'
+    'code_attempts','login_locks','pj_reminders','push_subscriptions',
+    'access_code_recovery_requests','notification_preferences'
   ] loop
     execute format('alter table public.%I enable row level security', t);
     execute format('revoke all on table public.%I from anon, authenticated', t);
