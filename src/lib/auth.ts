@@ -1,4 +1,4 @@
-﻿import "server-only";
+import "server-only";
 
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
@@ -26,7 +26,8 @@ export type SessionUser = {
   theme: ThemeId;
   created_at: string;
   student_id: string | null;
-  nim: string | null;
+  nim: string | null; // own NIM (mahasiswa) / admin view; never expose other users' NIM
+  phone: string | null;
   access_code_hint: string | null;
 };
 
@@ -105,7 +106,7 @@ export const getCurrentUser = cache(async (): Promise<SessionUser | null> => {
   const { data, error } = await sb()
     .from("sessions")
     .select(
-      "expires_at, user:users!sessions_user_id_fkey(id, email, full_name, role, is_active, created_at, access_code_hint, theme_preferences(theme), students(id, nim))",
+      "expires_at, user:users!sessions_user_id_fkey(id, email, full_name, role, is_active, created_at, phone, access_code_hint, theme_preferences(theme), students(id, nim, phone))",
     )
     .eq("token_hash", hashToken(token))
     .maybeSingle();
@@ -119,9 +120,10 @@ export const getCurrentUser = cache(async (): Promise<SessionUser | null> => {
     role: Role;
     is_active: boolean;
     created_at: string;
+    phone: string | null;
     access_code_hint: string | null;
     theme_preferences: { theme: string | null } | { theme: string | null }[] | null;
-    students: { id: string; nim: string | null } | { id: string; nim: string | null }[] | null;
+    students: { id: string; nim: string | null; phone: string | null } | { id: string; nim: string | null; phone: string | null }[] | null;
   } | null;
   if (!rawUser) return null;
 
@@ -144,9 +146,9 @@ export const getCurrentUser = cache(async (): Promise<SessionUser | null> => {
     is_active: rawUser.is_active ? 1 : 0,
     created_at: rawUser.created_at,
     student_id: student?.id ?? null,
-    // NIM is admin-only data. The session object never carries it for PJ or
-    // students, so no page can leak it even by accident.
-    nim: rawUser.role === "admin" ? (student?.nim ?? null) : null,
+    // NIM visible to admin and to the mahasiswa themselves (own profile). Never exposed for other users.
+    nim: (rawUser.role === "admin" || rawUser.role === "mahasiswa") ? (student?.nim ?? null) : null,
+    phone: rawUser.phone ?? student?.phone ?? null,
     access_code_hint: rawUser.access_code_hint,
     theme: getTheme(themePref?.theme),
   };
