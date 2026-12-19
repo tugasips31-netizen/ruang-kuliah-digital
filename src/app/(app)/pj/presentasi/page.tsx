@@ -41,7 +41,7 @@ export default async function PjPresentationsPage({ searchParams }: { searchPara
 
   return (
     <div className="space-y-5">
-      <PageHeader
+      <PageHeader scene="pj"
         eyebrow="Perkuliahan"
         title="Presentasi"
         description="Atur jadwal presentasi, pemateri, moderator, dan catatan pelaksanaan untuk mata kuliah Anda."
