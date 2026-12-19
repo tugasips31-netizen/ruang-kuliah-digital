@@ -81,7 +81,7 @@ export default async function StudentAttendancePage({ searchParams }: { searchPa
 
   return (
     <div className="space-y-5">
-      <PageHeader
+      <PageHeader scene="mahasiswa"
         eyebrow="Perkuliahan"
         title="Absensi Saya"
         description="Riwayat kehadiran Anda pada setiap mata kuliah dan pertemuan. Data absensi diperbarui oleh PJ mata kuliah atau sekretaris kelas."
