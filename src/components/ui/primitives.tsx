@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
 import type { LucideIcon } from "lucide-react";
-import { Search } from "lucide-react";
+import { BookOpen, GraduationCap, Search, Sparkles } from "lucide-react";
+import { CampusScene, type SceneKind } from "@/components/mascot/campus-scene";
 import { cn, initials } from "@/lib/utils";
 
 export function PageHeader({
@@ -9,35 +10,55 @@ export function PageHeader({
   title,
   description,
   actions,
+  scene = "default",
 }: {
   eyebrow?: string;
   title: string;
   description?: string;
   actions?: ReactNode;
+  scene?: SceneKind;
 }) {
   return (
-    <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-      <div className="min-w-0">
-        {eyebrow ? (
-          <p className="mb-1.5 text-[0.68rem] font-semibold uppercase tracking-[0.16em] text-muted">
-            {eyebrow}
-          </p>
-        ) : null}
-        <h1 className="display text-[1.7rem] leading-tight text-ink sm:text-[2rem]">
-          {title}
-        </h1>
-        {description ? (
-          <p className="mt-1.5 max-w-2xl text-sm leading-relaxed text-muted">
-            {description}
-          </p>
+    <section className="page-hero card animate-up relative overflow-hidden p-5 sm:p-6">
+      <div className="pointer-events-none absolute -right-10 -top-16 h-52 w-52 rounded-full opacity-35 blur-3xl" style={{ background: "var(--glow-1)" }} />
+      <div className="pointer-events-none absolute -bottom-24 left-10 h-52 w-52 rounded-full opacity-30 blur-3xl" style={{ background: "var(--glow-3)" }} />
+      <div className="pointer-events-none absolute right-5 top-5 hidden select-none sm:block scene-orbit">
+        <span className="grid h-11 w-11 place-items-center rounded-2xl border border-line/70 bg-surface/85 text-warning shadow-[0_10px_20px_-12px_rgba(90,70,120,0.35)] backdrop-blur">
+          <Sparkles size={18} />
+        </span>
+      </div>
+      <div className="pointer-events-none absolute right-24 top-16 hidden select-none md:block scene-orbit-delayed">
+        <span className="grid h-10 w-10 place-items-center rounded-2xl border border-line/70 bg-surface/85 text-primary shadow-[0_10px_20px_-12px_rgba(90,70,120,0.35)] backdrop-blur">
+          <BookOpen size={17} />
+        </span>
+      </div>
+      <CampusScene kind={scene} className="page-hero-scene pointer-events-none" />
+      <div className="relative grid gap-4 xl:grid-cols-[minmax(0,1fr)_auto] xl:items-end">
+        <div className="min-w-0 max-w-2xl">
+          <div className="flex flex-wrap items-center gap-2">
+            {eyebrow ? (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-line/70 bg-surface/75 px-3 py-1 text-[0.64rem] font-semibold uppercase tracking-[0.16em] text-primary shadow-sm backdrop-blur">
+                <GraduationCap size={12} /> {eyebrow}
+              </span>
+            ) : null}
+            <span className="text-[0.64rem] text-muted">Ruang Kuliah Digital</span>
+          </div>
+          <h1 className="display mt-3 text-[1.7rem] leading-tight text-ink sm:text-[2rem]">
+            {title}
+          </h1>
+          {description ? (
+            <p className="mt-1.5 max-w-2xl text-sm leading-relaxed text-muted">
+              {description}
+            </p>
+          ) : null}
+        </div>
+        {actions ? (
+          <div className="flex flex-wrap items-center gap-2 sm:justify-end xl:max-w-[520px]">
+            {actions}
+          </div>
         ) : null}
       </div>
-      {actions ? (
-        <div className="flex flex-wrap items-center gap-2 sm:justify-end">
-          {actions}
-        </div>
-      ) : null}
-    </div>
+    </section>
   );
 }
 
