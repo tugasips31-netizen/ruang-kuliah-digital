@@ -44,7 +44,7 @@ export default async function AdminPresentationsPage({ searchParams }: { searchP
 
   return (
     <div className="space-y-5">
-      <PageHeader
+      <PageHeader scene="admin"
         eyebrow="Perkuliahan"
         title="Presentasi"
         description="Kelola jadwal presentasi seluruh mata kuliah beserta kelompok, pemateri, dan moderator."
