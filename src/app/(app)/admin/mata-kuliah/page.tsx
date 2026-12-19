@@ -66,7 +66,7 @@ export default async function AdminCoursesPage({ searchParams }: { searchParams:
   }
   return (
     <div className="space-y-5">
-      <PageHeader eyebrow="Administrasi" title="Mata Kuliah" description="Kelola mata kuliah, jadwal, PJ, dan mahasiswa terdaftar." actions={
+      <PageHeader scene="admin" eyebrow="Administrasi" title="Mata Kuliah" description="Kelola mata kuliah, jadwal, PJ, dan mahasiswa terdaftar." actions={
         <ModalForm action={createCourseAction} title="Tambah mata kuliah" description="Isi detail mata kuliah baru." submitLabel="Simpan" trigger={<button type="button" className="btn-primary"><Plus className="h-4 w-4" />Tambah</button>}>
           <CourseFields semesters={semesters} pjUsers={pjUsers} students={students as any[]} enrolled={[]} activeSemesterId={activeSemester?.id} />
         </ModalForm>
