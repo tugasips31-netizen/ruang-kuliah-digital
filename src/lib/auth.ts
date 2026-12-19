@@ -198,4 +198,25 @@ export async function ensureThemePreference(userId: string): Promise<void> {
   await sb()
     .from("theme_preferences")
     .upsert(
-      { user_id:
+      { user_id: userId, theme: "lavender", updated_at: nowIso() },
+      { onConflict: "user_id", ignoreDuplicates: true },
+    );
+}
+
+export async function activeThemeForUser(userId: string): Promise<ThemeId> {
+  const { data } = await sb()
+    .from("theme_preferences")
+    .select("theme")
+    .eq("user_id", userId)
+    .maybeSingle();
+  return getTheme(data?.theme);
+}
+
+export async function activeSessionsForUser(userId: string): Promise<number> {
+  const { count } = await sb()
+    .from("sessions")
+    .select("id", { count: "exact", head: true })
+    .eq("user_id", userId)
+    .gt("expires_at", nowIso());
+  return count ?? 0;
+}
