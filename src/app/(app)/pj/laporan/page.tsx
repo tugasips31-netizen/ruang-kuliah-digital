@@ -66,7 +66,7 @@ export default async function PjReportsPage() {
 
   return (
     <div className="space-y-5">
-      <PageHeader
+      <PageHeader scene="pj"
         eyebrow="Perkuliahan"
         title="Laporan"
         description={`Unduh rekapitulasi absensi dan tugas mata kuliah yang Anda ampu${semester ? ` pada ${semester.name}` : ""}.`}
