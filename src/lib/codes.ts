@@ -232,6 +232,7 @@ export async function getLoginLock(userId: string): Promise<LoginLockRow | undef
     is_active: isActive,
   };
 }
+
 export async function isLoginLocked(userId: string): Promise<boolean> {
   const lock = await getLoginLock(userId);
   return Boolean(lock?.locked_at);
