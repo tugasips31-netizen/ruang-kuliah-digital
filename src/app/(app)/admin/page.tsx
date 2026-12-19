@@ -35,7 +35,9 @@ import {
   ScheduleList,
   TaskListItem,
 } from "@/components/domain";
-import { Alert, Avatar, Badge, SectionCard, StatCard } from "@/components/ui/primitives";import {
+import { Alert, Avatar, Badge, SectionCard, StatCard } from "@/components/ui/primitives";
+import { CampusScene } from "@/components/mascot/campus-scene";
+import {
   formatDateTime,
   greeting,
   nextOccurrenceLabel,
@@ -77,7 +79,7 @@ export default async function AdminDashboardPage() {
       {initialAdminCode ? (
         <Alert tone="warning">
           Kode akses admin Anda masih kode awal/demo.{" "}
-          <Link href="/admin/kode-akses" className="font-semibold underline">
+          <Link href="/profil" className="font-semibold underline">
             Ganti sekarang
           </Link>{" "}
           agar kode lama tidak bisa dipakai lagi.
@@ -88,7 +90,7 @@ export default async function AdminDashboardPage() {
           className="pointer-events-none absolute -right-16 -top-20 h-64 w-64 rounded-full opacity-40 blur-3xl"
           style={{ background: "var(--glow-2)" }}
         />
-        <div className="relative grid gap-7 lg:grid-cols-[1fr_auto] lg:items-center">
+        <div className="relative grid gap-7 lg:grid-cols-[1.1fr_0.9fr] lg:items-end">
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <Badge tone="primary">
@@ -119,7 +121,9 @@ export default async function AdminDashboardPage() {
               ) : null}
             </div>
           </div>
-          <div className="flex items-center gap-5 rounded-2xl bg-surface/70 px-5 py-4 ring-1 ring-line/70 backdrop-blur-sm sm:gap-7">
+          <div className="relative">
+            <CampusScene kind="admin" className="mb-3 hidden sm:block" />
+            <div className="flex items-center gap-5 rounded-2xl bg-surface/75 px-5 py-4 ring-1 ring-line/70 shadow-[0_12px_30px_rgba(90,70,120,0.10)] backdrop-blur-sm sm:gap-7">
             <AttendanceRing value={attendancePercent} label="Rata-rata hadir" />
             <div className="min-w-[130px] space-y-2.5">
               <div>
@@ -138,6 +142,7 @@ export default async function AdminDashboardPage() {
                   {stats.presentationsUpcoming}
                 </p>
               </div>
+            </div>
             </div>
           </div>
         </div>
@@ -190,7 +195,7 @@ export default async function AdminDashboardPage() {
 
           <div className="grid gap-5 md:grid-cols-2">
             <SectionCard
-                            title="Tugas terbaru"
+              title="Tugas terbaru"
               description="Tenggat terdekat lebih dulu."
               icon={ClipboardList}
               action={
@@ -275,7 +280,7 @@ export default async function AdminDashboardPage() {
                       <Badge tone="warning">{group.items.length} pertemuan</Badge>
                     </span>
                     <span className="text-[0.68rem] text-muted">
-                      PJ: {group.pjName ?? "belum ditugaskan"} ·{" "}
+                      PJ: {group.pjName ?? "belum ditugaskan"} Â·{" "}
                       {[...new Set(group.items.flatMap((item: any) => item.missing))].join(", ")}
                     </span>
                   </Link>
@@ -335,7 +340,7 @@ export default async function AdminDashboardPage() {
                         {item.description ?? item.action}
                       </p>
                       <p className="mt-0.5 text-[0.62rem] text-muted">
-                        {relativeTime(item.created_at)} ·{" "}
+                        {relativeTime(item.created_at)} Â·{" "}
                         {formatDateTime(item.created_at)}
                       </p>
                     </div>
@@ -380,3 +385,5 @@ export default async function AdminDashboardPage() {
     </div>
   );
 }
+
+
