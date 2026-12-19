@@ -37,7 +37,7 @@ export default async function StudentTasksPage({ searchParams }: { searchParams:
 
   return (
     <div className="space-y-5">
-      <PageHeader
+      <PageHeader scene="mahasiswa"
         eyebrow="Perkuliahan"
         title="Tugas"
         description="Daftar tugas dari mata kuliah yang Anda ikuti beserta tenggat dan lampirannya."
