@@ -82,7 +82,7 @@ export default async function AdminAnnouncementsPage({ searchParams }: { searchP
 
   return (
     <div className="space-y-5">
-      <PageHeader
+      <PageHeader scene="admin"
         eyebrow="Informasi"
         title="Pengumuman"
         description="Buat pengumuman global untuk seluruh kelas atau khusus untuk mata kuliah tertentu."
