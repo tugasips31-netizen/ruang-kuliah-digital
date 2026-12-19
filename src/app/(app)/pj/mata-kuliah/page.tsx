@@ -20,7 +20,7 @@ export default async function PjCoursesPage() {
 
   return (
     <div className="space-y-5">
-      <PageHeader
+      <PageHeader scene="pj"
         eyebrow="Perkuliahan"
         title="Mata Kuliah Saya"
         description={`Mata kuliah yang Anda ampu${semester ? ` pada ${semester.name}` : ""}. Buka ruang kelas untuk mengelola absensi, tugas, presentasi, dan pengumuman.`}
