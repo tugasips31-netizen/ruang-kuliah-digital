@@ -158,7 +158,7 @@ export async function bootstrapAction(_state: ActionState, formData: FormData): 
   if (count > 0) return actionError("Setup awal sudah dilakukan. Silakan masuk.");
 
   const fullName = field(formData, "full_name", 120);
-    const email = field(formData, "email", 120).toLowerCase();
+  const email = field(formData, "email", 120).toLowerCase();
   const nim = field(formData, "nim", 40) || null;
   if (!fullName) return actionError("Nama wajib diisi.");
   if (!email || !validateEmail(email)) return actionError("Email tidak valid.");
