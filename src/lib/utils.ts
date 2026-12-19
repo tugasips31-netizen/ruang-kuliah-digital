@@ -42,6 +42,33 @@ export function initials(name: string): string {
     .join("");
 }
 
+/** Normalize Indonesian phone numbers to the international wa.me format. */
+export function normalizeWaNumber(value: string | null | undefined): string | null {
+  const raw = (value ?? "").trim();
+  if (!raw) return null;
+  let digits = raw.replace(/\D/g, "");
+  if (!digits) return null;
+  if (digits.startsWith("0")) digits = `62${digits.slice(1)}`;
+  else if (digits.startsWith("8") && raw.replace(/\D/g, "").length >= 9) digits = `62${digits}`;
+  if (!/^62\d{8,15}$/.test(digits)) return null;
+  return digits;
+}
+
+export function whatsappHref(value: string | null | undefined, message: string): string {
+  const number = normalizeWaNumber(value);
+  return `https://wa.me/${number ?? ""}?text=${encodeURIComponent(message)}`;
+}
+
+export function mailtoHref(
+  value: string | null | undefined,
+  subject: string,
+  body: string,
+): string {
+  const email = (value ?? "").trim();
+  const safe = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? email : "";
+  return `mailto:${safe}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+}
+
 function toDate(value: string | Date | null | undefined): Date | null {
   if (!value) return null;
   if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value;
