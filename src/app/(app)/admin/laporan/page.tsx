@@ -82,7 +82,7 @@ export default async function AdminReportsPage({ searchParams }: { searchParams:
 
   return (
     <div className="space-y-5">
-      <PageHeader
+      <PageHeader scene="admin"
         eyebrow="Administrasi"
         title="Laporan"
         description="Unduh rekapitulasi data kelas dalam format Excel atau PDF."
