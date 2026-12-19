@@ -46,7 +46,7 @@ export default async function PjTasksPage({ searchParams }: { searchParams: Sear
 
   return (
     <div className="space-y-5">
-      <PageHeader
+      <PageHeader scene="pj"
         eyebrow="Perkuliahan"
         title="Tugas"
         description="Kelola tugas untuk mata kuliah yang Anda ampu beserta tenggat dan lampirannya."
