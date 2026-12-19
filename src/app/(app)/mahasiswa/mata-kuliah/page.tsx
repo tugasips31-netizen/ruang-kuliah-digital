@@ -21,7 +21,7 @@ export default async function StudentCoursesPage() {
 
   return (
     <div className="space-y-5">
-      <PageHeader
+      <PageHeader scene="mahasiswa"
         eyebrow="Perkuliahan"
         title="Mata Kuliah Saya"
         description={`Mata kuliah yang Anda ikuti${semester ? ` pada ${semester.name}` : ""}. Buka ruang kelas untuk melihat jadwal, tugas, presentasi, pengumuman, dan catatan pertemuan.`}
