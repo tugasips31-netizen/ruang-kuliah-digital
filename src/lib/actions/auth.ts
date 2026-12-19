@@ -3,7 +3,7 @@
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import {
   createSession,
   destroySession,
@@ -11,14 +11,14 @@ import {
   getCurrentUser,
   hashPassword,
   requireUser,
+  revokeOtherSessions,
   setThemeCookie,
   userCount,
 } from "@/lib/auth";
 import { must, newId, nowIso, sb } from "@/lib/db";
 import {
-  accessCodeHint,
   generateAccessCode,
-  hashAccessCode,
+  manualAccessCode,
   normalizeAccessCode,
   verifyAccessCode,
 } from "@/lib/access-codes";
@@ -29,9 +29,9 @@ import {
   isLoginLocked,
   loginAttemptKey,
   nameLockKey,
-  putRevealBatch,
   registerCodeFailure,
   registerLoginFailure,
+  stageAccessCodeReveal,
 } from "@/lib/codes";
 import { logActivity, notifyAdmins } from "@/lib/notify";
 import { actionError, actionOk, emailError, field, friendlyDbError, validateEmail } from "@/lib/action-utils";
@@ -158,7 +158,7 @@ export async function bootstrapAction(_state: ActionState, formData: FormData): 
   if (count > 0) return actionError("Setup awal sudah dilakukan. Silakan masuk.");
 
   const fullName = field(formData, "full_name", 120);
-  const email = field(formData, "email", 120).toLowerCase();
+    const email = field(formData, "email", 120).toLowerCase();
   const nim = field(formData, "nim", 40) || null;
   if (!fullName) return actionError("Nama wajib diisi.");
   if (!email || !validateEmail(email)) return actionError("Email tidak valid.");
@@ -180,10 +180,16 @@ export async function bootstrapAction(_state: ActionState, formData: FormData): 
   await sb().from("semesters").insert({ id: semesterId, name: "Semester Aktif", is_active: true, created_at: now });
   await logActivity(adminId, "bootstrap", "user", adminId, fullName);
 
-  const batchId = randomUUID();
-  putRevealBatch(batchId, adminId, [{ id: adminId, raw: generated.raw, role: "admin", course_name: null, note: fullName }]);
   await createSession(adminId);
-  redirect(`/admin/pengguna?reveal=${batchId}&new=1`);
+  const revealId = stageAccessCodeReveal(adminId, {
+    raw: generated.raw,
+    name: fullName,
+    phone: null,
+    email,
+    role: "admin",
+    note: "Akun admin awal",
+  });
+  redirect(`/admin/pengguna?ok=created&reveal=${revealId}&new=1`);
 }
 
 export async function setupInitialAccessAction(_state: ActionState, formData: FormData): Promise<ActionState> {
@@ -208,9 +214,13 @@ export async function saveThemeAction(theme: string): Promise<{ ok: boolean; mes
   return { ok: true, message: "" };
 }
 
-export async function changeOwnAccessCodeAction(): Promise<void> {
+export async function changeOwnAccessCodeAction(_state: ActionState, formData: FormData): Promise<ActionState> {
   const user = await requireUser();
-  const code = generateAccessCode();
+  const raw = field(formData, "new_access_code", 64);
+  const confirm = field(formData, "confirm_access_code", 64);
+  const code = manualAccessCode(raw);
+  if (!code) return actionError("Kode akses tidak valid. Gunakan 6-32 karakter huruf/angka.");
+  if (normalizeAccessCode(raw) !== normalizeAccessCode(confirm)) return actionError("Konfirmasi kode akses tidak sama.");
   const now = nowIso();
   const { error } = await sb().from("users").update({
     access_code_hash: code.hash,
@@ -219,12 +229,21 @@ export async function changeOwnAccessCodeAction(): Promise<void> {
     access_code_disabled: false,
     updated_at: now,
   }).eq("id", user.id);
-  if (error) throw new Error(friendlyDbError(error));
+  if (error) return actionError(friendlyDbError(error));
+  await revokeOtherSessions(user.id);
   await clearLoginLock(user.id);
-  await logActivity(user.id, "self_reset_access_code", "user", user.id, user.full_name);
-  const batchId = randomUUID();
-  putRevealBatch(batchId, user.id, [{ id: user.id, raw: code.raw, role: user.role, course_name: null, note: user.full_name }]);
-  redirect(`/profil?reveal=${batchId}`);
+  await clearLoginLock(nameLockKey(user.full_name));
+  await logActivity(user.id, "self_change_access_code", "user", user.id, user.full_name);
+  refresh();
+  const revealId = stageAccessCodeReveal(user.id, {
+    raw: code.raw,
+    name: user.full_name,
+    phone: user.phone,
+    email: user.email,
+    role: user.role,
+    note: "Kode akses akun Anda",
+  });
+  redirect(`/profil?reveal=${revealId}`);
 }
 
 export async function updateProfileAction(state: ActionState, formData: FormData): Promise<ActionState> {
