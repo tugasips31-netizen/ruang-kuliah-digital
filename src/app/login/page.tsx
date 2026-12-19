@@ -31,7 +31,7 @@ export default async function LoginPage() {
       description="Masukkan nama pengguna dan kode akses akunmu."
       theme={theme}
       mascotPose="login"
-      mascotGreeting="kamu kembali! 👋"
+      mascotGreeting="Kamu kembali!"
       footer={
         <div className="space-y-3">
           <div className="rounded-xl border border-line bg-surface-2/60 px-3.5 py-2.5 text-center text-[0.72rem] leading-relaxed text-muted">
