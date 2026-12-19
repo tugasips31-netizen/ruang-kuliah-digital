@@ -34,7 +34,7 @@ export default async function StudentAnnouncementsPage({ searchParams }: { searc
 
   return (
     <div className="space-y-5">
-      <PageHeader
+      <PageHeader scene="mahasiswa"
         eyebrow="Informasi"
         title="Pengumuman"
         description="Kabar terbaru dari seluruh kelas dan mata kuliah yang Anda ikuti."
