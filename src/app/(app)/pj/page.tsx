@@ -35,6 +35,7 @@ import {
   TaskListItem,
 } from "@/components/domain";
 import { Badge, EmptyState, SectionCard, StatCard } from "@/components/ui/primitives";
+import { CampusScene } from "@/components/mascot/campus-scene";
 import { getIncompleteReports, groupIncompleteReports } from "@/lib/reminders";
 import {
   formatDate,
@@ -86,7 +87,7 @@ export default async function PjDashboardPage() {
           className="pointer-events-none absolute -right-16 -top-20 h-64 w-64 rounded-full opacity-40 blur-3xl"
           style={{ background: "var(--glow-2)" }}
         />
-        <div className="relative grid gap-7 lg:grid-cols-[1fr_auto] lg:items-center">
+        <div className="relative grid gap-7 lg:grid-cols-[1.1fr_0.9fr] lg:items-end">
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <Badge tone="primary">
@@ -110,7 +111,9 @@ export default async function PjDashboardPage() {
               </Link>
             </div>
           </div>
-          <div className="flex items-center gap-5 rounded-2xl bg-surface/70 px-5 py-4 ring-1 ring-line/70 backdrop-blur-sm sm:gap-7">
+          <div className="relative">
+            <CampusScene kind="pj" className="mb-3 hidden sm:block" />
+            <div className="flex items-center gap-5 rounded-2xl bg-surface/75 px-5 py-4 ring-1 ring-line/70 shadow-[0_12px_30px_rgba(90,70,120,0.10)] backdrop-blur-sm sm:gap-7">
             <AttendanceRing value={attendancePercent} label="Rata-rata hadir" />
             <div className="min-w-[130px] space-y-2.5">
               <div>
@@ -121,6 +124,7 @@ export default async function PjDashboardPage() {
                 <p className="text-[0.62rem] uppercase tracking-[0.12em] text-muted">Presentasi mendatang</p>
                 <p className="mt-0.5 text-lg font-bold text-ink">{stats.presentationsUpcoming}</p>
               </div>
+            </div>
             </div>
           </div>
         </div>
@@ -158,7 +162,7 @@ export default async function PjDashboardPage() {
                         <span className="block text-xs font-semibold text-ink">
                           Pertemuan {meeting.meeting_no}
                           {meeting.meeting_date
-                            ? ` · ${formatDate(meeting.meeting_date)}`
+                            ? ` Â· ${formatDate(meeting.meeting_date)}`
                             : ""}
                         </span>
                         <span className="mt-0.5 block text-[0.68rem] text-muted">
@@ -185,7 +189,7 @@ export default async function PjDashboardPage() {
       <div className="grid gap-5 xl:grid-cols-3">
         <div className="min-w-0 space-y-5 xl:col-span-2">
           <SectionCard
-                        title="Mata kuliah saya"
+            title="Mata kuliah saya"
             description="Kelas yang Anda kelola pada semester ini."
             icon={BookOpen}
             action={<Link href="/pj/mata-kuliah" className="link text-xs">Semua</Link>}
@@ -208,7 +212,7 @@ export default async function PjDashboardPage() {
                         <ArrowUpRight size={14} className="flex-none text-muted group-hover:text-primary" />
                       </div>
                       <p className="text-[0.68rem] text-muted">
-                        {course.student_count} mahasiswa · {course.finished_meetings}/{course.total_meetings} pertemuan
+                        {course.student_count} mahasiswa Â· {course.finished_meetings}/{course.total_meetings} pertemuan
                       </p>
                       <div className="flex items-center gap-2">
                         <div className="progress flex-1">
@@ -250,7 +254,7 @@ export default async function PjDashboardPage() {
                         {course.name}
                       </span>
                       <span className="block truncate text-[0.68rem] text-muted">
-                        {meeting.topic ?? `Pertemuan ke-${meeting.meeting_no}`} ·{" "}
+                        {meeting.topic ?? `Pertemuan ke-${meeting.meeting_no}`} Â·{" "}
                         {meeting.date ? formatDate(meeting.date) : "tanggal menyusul"}
                       </span>
                     </span>
@@ -371,3 +375,5 @@ export default async function PjDashboardPage() {
     </div>
   );
 }
+
+
