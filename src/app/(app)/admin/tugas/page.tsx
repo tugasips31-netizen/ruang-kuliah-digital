@@ -47,7 +47,7 @@ export default async function AdminTasksPage({ searchParams }: { searchParams: S
 
   return (
     <div className="space-y-5">
-      <PageHeader
+      <PageHeader scene="admin"
         eyebrow="Perkuliahan"
         title="Tugas"
         description="Pantau seluruh tugas beserta tenggat dan lampirannya pada semua mata kuliah."
