@@ -66,7 +66,7 @@ export default async function AdminSemesterPage({ searchParams }: { searchParams
 
   return (
     <div className="space-y-5">
-      <PageHeader
+      <PageHeader scene="admin"
         eyebrow="Administrasi"
         title="Semester"
         description="Atur semester akademik dan tentukan semester aktif yang digunakan di seluruh aplikasi."
