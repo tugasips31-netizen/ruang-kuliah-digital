@@ -3,8 +3,13 @@ import Link from "next/link";
 import {
   AlertTriangle,
   CheckCircle2,
+  Copy,
+  Eye,
+  EyeOff,
   KeyRound,
   LockKeyhole,
+  Mail,
+  MessageCircle,
   Pencil,
   Plus,
   Power,
@@ -26,14 +31,14 @@ import {
   createAccountAction,
   deleteAccountAction,
   resetAccessCodeAction,
+  setAccessCodeAction,
   toggleAccessCodeAction,
   toggleAccountActiveAction,
   unlockLoginAction,
   updateAccountAction,
 } from "@/lib/actions/users";
 import { rejectRecoveryRequestAction, resolveRecoveryRequestAction } from "@/lib/actions/recovery";
-import { listLoginLocks, peekRevealBatch } from "@/lib/codes";
-import { RevealedCodesPanel } from "@/components/admin/revealed-codes-panel";
+import { listLoginLocks, takeAccessCodeReveal } from "@/lib/codes";
 import { CopyWaButton } from "@/components/admin/copy-wa-button";
 import { ConfirmForm, ModalForm } from "@/components/ui/form";
 import { UserAccountFields } from "@/components/forms/dynamic-fields";
@@ -47,7 +52,8 @@ import {
   SectionCard,
   StatCard,
 } from "@/components/ui/primitives";
-import { ROLE_LABELS, formatDateTime, type Role } from "@/lib/utils";
+import { ROLE_LABELS, formatDateTime, normalizeWaNumber, whatsappHref, type Role } from "@/lib/utils";
+import { RevealedCodeCard } from "@/components/admin/revealed-code-card";
 
 export const metadata: Metadata = { title: "Pengguna & Akses" };
 
@@ -57,7 +63,7 @@ const ROLE_TONE: Record<Role, "primary" | "warning" | "success"> = {
   mahasiswa: "success",
 };
 
-type Search = Promise<{ q?: string; batch?: string; ok?: string; error?: string }>;
+type Search = Promise<{ q?: string; ok?: string; error?: string; reveal?: string; new?: string }>;
 
 export default async function AdminUsersPage({ searchParams }: { searchParams: Search }) {
   const admin = await requireAdmin();
@@ -71,18 +77,19 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: S
     code: course.code ?? null,
   }));
   const counts = { total: accounts.length, admins: accounts.filter((a)=>a.role==='admin').length, pj: accounts.filter((a)=>a.role==='pj').length, mahasiswa: accounts.filter((a)=>a.role==='mahasiswa').length };
-  const revealed = params.batch ? peekRevealBatch(params.batch, admin.id) : null;
   const lockedAccounts = await listLoginLocks();
   const recoveryRequests = await listRecoveryRequests();
   const pjCourseIdsMap = new Map<string, string[]>();
   for (const a of accounts) { if (a.role === 'pj') pjCourseIdsMap.set(a.id, await getPjCourseIds(a.id)); }
+  const reveal = typeof params.reveal === "string" ? takeAccessCodeReveal(params.reveal, admin.id) : null;
+  const revealedCode = reveal?.raw ?? null;
 
   return (
     <div className="space-y-5">
-      <PageHeader
+      <PageHeader scene="admin"
         eyebrow="Administrasi"
         title="Pengguna & Akses"
-        description="Buat akun admin, PJ, dan mahasiswa. Setiap akun masuk dengan nama pengguna dan satu kode akses yang Anda kelola."
+        description="Admin menentukan kode akses sendiri (manual). Kode bisa diubah kapan saja dari tombol Edit Kode."
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <Link href="/profil" className="btn btn-outline">
@@ -90,13 +97,13 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: S
             </Link>
             <ModalForm
               title="Tambah akun pengguna"
-              description="Kode akses dibuat otomatis dan hanya ditampilkan sekali setelah akun dibuat."
+              description="Isi data akun. Ketik kode akses sendiri, atau kosongkan untuk dibuat otomatis."
               action={createAccountAction}
               trigger={<><Plus size={15} /> Tambah pengguna</>}
-              submitLabel="Buat akun & kode akses"
+              submitLabel="Simpan akun"
               wide
             >
-              <UserAccountFields courses={courseOptions} />
+              <UserAccountFields courses={courseOptions} showAccessCode />
             </ModalForm>
           </div>
         }
@@ -107,10 +114,18 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: S
           <Unlock size={15} className="mr-1 inline" /> Kunci login berhasil dibuka. Pengguna dapat mencoba masuk lagi.
         </Alert>
       ) : null}
-      {params.ok && params.ok !== "unlock" ? (
+      {params.ok && params.ok !== "unlock" && !revealedCode ? (
         <Alert tone="success">
           <CheckCircle2 size={15} className="mr-1 inline" /> Perubahan akun berhasil disimpan.
         </Alert>
+      ) : null}
+      {revealedCode ? (
+        <RevealedCodeCard
+          code={revealedCode}
+          name={reveal?.name}
+          phone={reveal?.phone}
+          email={reveal?.email}
+        />
       ) : null}
       {params.error ? (
         <Alert tone="danger">
@@ -121,27 +136,10 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: S
               ? "Minimal harus ada satu admin aktif. Tambahkan admin lain terlebih dahulu."
               : params.error === "notfound"
                 ? "Akun tidak ditemukan."
-                : "Permintaan tidak valid."}
+                : params.error === "db"
+                  ? "Operasi database gagal. Perubahan dibatalkan dan kode lama tetap berlaku."
+                  : "Permintaan tidak valid."}
         </Alert>
-      ) : null}
-
-      {revealed && revealed.length > 0 ? (
-        <div className="card overflow-hidden border-primary/30">
-          <div className="flex flex-col gap-2 border-b border-line bg-primary-soft/50 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
-            <div>
-              <p className="flex items-center gap-2 text-sm font-semibold text-ink">
-                <KeyRound size={16} className="text-primary" /> Kode akses baru — tampil sekali
-              </p>
-              <p className="mt-0.5 text-xs text-muted">
-                Salin dan berikan kepada pengguna. Kode asli tidak disimpan dan tidak dapat ditampilkan lagi.
-              </p>
-            </div>
-            <a href="/admin/pengguna" className="btn btn-primary btn-sm">
-              <CheckCircle2 size={14} /> Sudah saya simpan
-            </a>
-          </div>
-          <RevealedCodesPanel codes={revealed} />
-        </div>
       ) : null}
 
       <section className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
@@ -154,14 +152,14 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: S
       <div id="permintaan-pemulihan">
         <SectionCard
           title="Permintaan lupa kode akses"
-          description="Verifikasi identitas pengguna, lalu buat kode baru. Kode lama tidak pernah ditampilkan."
+          description="Verifikasi identitas lalu klik Proses + buat kode. Kode baru muncul sekali untuk disalin atau dibagikan via WA/email. Anda juga bisa memakai Edit Kode pada akun terkait."
           icon={KeyRound}
         >
           {recoveryRequests.length ? (
             <div className="space-y-2">
               {recoveryRequests.map((r) => {
-                const waTarget = (r.user_phone || r.contact || "").replace(/[^0-9]/g, "");
-                const waMsg = encodeURIComponent("Halo " + r.full_name + ", permintaan pemulihan kode akses Anda sudah diproses. Silakan gunakan kode akses baru yang diberikan admin.");
+                const waMsg = "Halo " + r.full_name + ", admin sedang memproses permintaan kode akses Anda. Silakan tunggu kode baru dari admin.";
+                const waHref = whatsappHref(r.user_phone || r.contact, waMsg);
                 return (
                   <div key={r.id} className="flex flex-col gap-2 rounded-xl border border-line bg-surface-2/40 px-3.5 py-3 sm:flex-row sm:items-start sm:justify-between">
                     <div className="min-w-0">
@@ -178,14 +176,16 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: S
                         {r.user_id ? (
                           <form action={resolveRecoveryRequestAction}>
                             <input type="hidden" name="request_id" value={r.id} />
-                            <button className="btn btn-primary btn-sm">Buat kode baru</button>
+                            <button className="btn btn-primary btn-sm">Proses + buat kode</button>
                           </form>
                         ) : null}
                         <form action={rejectRecoveryRequestAction}>
                           <input type="hidden" name="request_id" value={r.id} />
                           <button className="btn btn-outline btn-sm">Tolak</button>
                         </form>
-                        {waTarget ? <a className="btn btn-soft btn-sm" href={"https://wa.me/" + waTarget + "?text=" + waMsg} target="_blank" rel="noreferrer">WhatsApp</a> : null}
+                        {normalizeWaNumber(r.user_phone || r.contact) ? (
+                          <a className="btn btn-soft btn-sm" href={waHref} target="_blank" rel="noreferrer">WhatsApp</a>
+                        ) : null}
                       </div>
                     ) : null}
                   </div>
@@ -263,7 +263,7 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: S
 
       <SectionCard
         title="Daftar akun"
-        description="Reset kode akses kapan saja. Kode lama langsung tidak berlaku setelah direset."
+        description="Klik Edit Kode untuk mengetik kode akses baru secara manual. Kode lama langsung tidak berlaku."
         icon={UserCog}
       >
         {accounts.length === 0 ? (
@@ -292,13 +292,14 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: S
                   const courseNames = courses
                     .filter((course) => courseIds.includes(course.id))
                     .map((course) => course.name);
+                  const isSelf = account.id === admin.id;
                   return (
                     <tr key={account.id}>
                       <td>
                         <div className="flex items-center gap-2.5">
                           <Avatar name={account.full_name} size={34} />
                           <div className="min-w-0">
-                            <p className="truncate font-medium text-ink">{account.full_name}</p>
+                            <p className="truncate font-medium text-ink">{account.full_name} {isSelf ? <span className="text-[0.65rem] text-muted">(Anda)</span> : null}</p>
                             <p className="truncate text-[0.68rem] text-muted">{account.email}</p>
                             {(account.phone || account.student_phone) ? <p className="truncate text-[0.64rem] text-muted/80">WA: {account.phone || account.student_phone}</p> : null}
                           </div>
@@ -326,15 +327,15 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: S
                         )}
                       </td>
                       <td>
-                        <code className="font-mono text-[0.76rem] font-semibold tracking-[0.1em] text-ink">
-                          {account.access_code_hint ?? "—"}
-                        </code>
+                        <p className="text-[0.76rem] font-medium text-ink">
+                          {account.access_code_updated_at ? "Sudah disetel" : "Belum disetel"}
+                        </p>
                         <p className="mt-0.5 text-[0.62rem] text-muted">
                           {account.access_code_disabled
                             ? "Kode dinonaktifkan"
                             : account.access_code_updated_at
                               ? `Diperbarui ${formatDateTime(account.access_code_updated_at)}`
-                              : "Belum diatur"}
+                              : "Klik Edit Kode untuk atur"}
                         </p>
                       </td>
                       <td>
@@ -349,12 +350,12 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: S
                       </td>
                       <td>
                         <div className="flex flex-wrap items-center justify-end gap-1">
-                          <CopyWaButton name={account.full_name} phone={account.phone ?? account.student_phone ?? null} codeHint={account.access_code_hint} />
+                          <CopyWaButton name={account.full_name} phone={account.phone ?? account.student_phone ?? null} />
                           <ModalForm
                             title={`Ubah akun ${account.full_name}`}
                             action={updateAccountAction}
                             trigger={<Pencil size={13} />}
-                            triggerClassName="icon-btn h-8 w-8"
+                            triggerClassName="btn btn-outline btn-sm px-2.5"
                             wide
                           >
                             <input type="hidden" name="user_id" value={account.id} />
@@ -370,11 +371,27 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: S
                             />
                           </ModalForm>
 
+                          <ModalForm
+                            title={`Edit kode akses ${account.full_name}`}
+                            description="Ketik kode akses baru secara manual. Kode lama langsung tidak berlaku. Setelah disimpan, kode baru bisa Anda salin/bagikan."
+                            action={setAccessCodeAction}
+                            trigger={<><KeyRound size={13} /> Edit Kode</>}
+                            triggerClassName="btn btn-outline btn-sm px-2.5"
+                            submitLabel="Simpan kode akses"
+                          >
+                            <input type="hidden" name="user_id" value={account.id} />
+                            <div>
+                              <label className="label">Kode akses baru</label>
+                              <input name="new_access_code" className="field font-mono tracking-wide" required minLength={6} maxLength={32} placeholder="Contoh: AFIFAH2026" autoComplete="off" />
+                              <p className="mt-1.5 text-[0.68rem] text-muted">6-32 karakter huruf/angka. Anda yang menentukan isinya. Kode lama langsung nonaktif.</p>
+                            </div>
+                          </ModalForm>
+
                           <ConfirmForm
                             action={resetAccessCodeAction}
-                            message={`Reset kode akses "${account.full_name}"? Kode lama langsung tidak berlaku.`}
-                            label={<KeyRound size={13} />}
-                            className="icon-btn h-8 w-8"
+                            message={`Buat kode akses acak baru untuk \"${account.full_name}\"? Kode lama langsung tidak berlaku.`}
+                            label={<span className="text-[10px] font-bold">Acak</span>}
+                            className="btn btn-outline btn-sm px-2"
                           >
                             <input type="hidden" name="user_id" value={account.id} />
                           </ConfirmForm>
@@ -401,7 +418,7 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: S
 
                           <ConfirmForm
                             action={deleteAccountAction}
-                            message={`Hapus akun "${account.full_name}"? Riwayat akademik mahasiswa tetap disimpan.`}
+                            message={`Hapus akun \"${account.full_name}\"? Riwayat akademik mahasiswa tetap disimpan.`}
                             label={<Trash2 size={13} />}
                             className="icon-btn h-8 w-8 text-danger"
                           >
@@ -418,15 +435,15 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: S
         )}
       </SectionCard>
 
-      <SectionCard title="Cara kerja akses" description="Keamanan akun kelas." icon={KeyRound}>
+      <SectionCard title="Cara kerja akses" description="Ringkas dan jelas." icon={KeyRound}>
         <ul className="grid gap-2.5 text-[0.8rem] leading-relaxed text-muted sm:grid-cols-2">
           {[
-            "Pengguna masuk dengan nama pengguna plus kode akses.",
-            "Kode akses acak 12 karakter, disimpan sebagai hash, dan dapat dipakai berulang.",
-            "Admin dapat mereset atau menonaktifkan kode tanpa menghapus akun.",
+            "Admin dapat menentukan kode akses manual per pengguna (Edit Kode).",
+            "Kode akses disimpan sebagai hash (bukan teks asli) demi keamanan.",
+            "Saat kode diubah, kode lama langsung tidak berlaku.",
             "Setelah 3 kode salah, login terkunci sampai admin membuka kuncinya.",
-            "Hanya admin yang dapat melihat dan mengubah NIM mahasiswa.",
-            "Kode akses admin hanya bisa diganti oleh admin, dengan verifikasi kode lama.",
+            "Pengguna masuk dengan nama pengguna + kode akses.",
+            "Untuk lupa kode: verifikasi identitas pengguna, lalu atur kode baru manual.",
           ].map((item) => (
             <li key={item} className="flex items-start gap-2">
               <CheckCircle2 size={14} className="mt-0.5 flex-none text-success" />
@@ -438,3 +455,4 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: S
     </div>
   );
 }
+
