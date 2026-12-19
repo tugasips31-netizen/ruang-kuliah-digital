@@ -31,6 +31,7 @@ import {
   TaskListItem,
 } from "@/components/domain";
 import { Badge, EmptyState, SectionCard, StatCard } from "@/components/ui/primitives";
+import { CampusScene } from "@/components/mascot/campus-scene";
 import { greeting, percentage, todayLong } from "@/lib/utils";
 
 export const metadata: Metadata = { title: "Dashboard Mahasiswa" };
@@ -57,7 +58,7 @@ export default async function StudentDashboardPage() {
           className="pointer-events-none absolute -right-16 -top-20 h-64 w-64 rounded-full opacity-40 blur-3xl"
           style={{ background: "var(--glow-2)" }}
         />
-        <div className="relative grid gap-7 lg:grid-cols-[1fr_auto] lg:items-center">
+        <div className="relative grid gap-7 lg:grid-cols-[1.1fr_0.9fr] lg:items-end">
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <Badge tone="primary">
@@ -82,7 +83,9 @@ export default async function StudentDashboardPage() {
               </Link>
             </div>
           </div>
-          <div className="flex items-center gap-5 rounded-2xl bg-surface/70 px-5 py-4 ring-1 ring-line/70 backdrop-blur-sm sm:gap-7">
+          <div className="relative">
+            <CampusScene kind="mahasiswa" className="mb-3 hidden sm:block" />
+            <div className="flex items-center gap-5 rounded-2xl bg-surface/75 px-5 py-4 ring-1 ring-line/70 shadow-[0_12px_30px_rgba(90,70,120,0.10)] backdrop-blur-sm sm:gap-7">
             <AttendanceRing value={attendancePercent} label="Kehadiran saya" />
             <div className="min-w-[130px] space-y-2.5">
               <div>
@@ -96,6 +99,7 @@ export default async function StudentDashboardPage() {
                 <p className="text-[0.62rem] uppercase tracking-[0.12em] text-muted">Alfa</p>
                 <p className="mt-0.5 text-lg font-bold text-ink">{totals.alfa}</p>
               </div>
+            </div>
             </div>
           </div>
         </div>
@@ -226,3 +230,5 @@ export default async function StudentDashboardPage() {
     </div>
   );
 }
+
+
