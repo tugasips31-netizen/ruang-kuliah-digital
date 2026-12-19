@@ -43,7 +43,7 @@ export default async function AdminAttendancePage({ searchParams }: { searchPara
           <Link href="/admin/absensi" className="inline-flex items-center gap-1 text-xs text-muted hover:text-ink">
             <ArrowLeft size={13} /> Semua mata kuliah
           </Link>
-          <PageHeader
+          <PageHeader scene="admin"
             eyebrow="Rekap absensi"
             title={course.name}
             description={`${course.lecturer} · ${course.semester_name} · ${overall}% kehadiran rata-rata`}
@@ -116,7 +116,7 @@ export default async function AdminAttendancePage({ searchParams }: { searchPara
 
   return (
     <div className="space-y-5">
-      <PageHeader
+      <PageHeader scene="admin"
         eyebrow="Perkuliahan"
         title="Absensi"
         description={`Pantau kehadiran seluruh mata kuliah pada ${semester?.name ?? "semester aktif"}.`}
