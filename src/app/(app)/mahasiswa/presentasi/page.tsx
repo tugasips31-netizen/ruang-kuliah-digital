@@ -37,7 +37,7 @@ export default async function StudentPresentationsPage({ searchParams }: { searc
 
   return (
     <div className="space-y-5">
-      <PageHeader
+      <PageHeader scene="mahasiswa"
         eyebrow="Perkuliahan"
         title="Presentasi"
         description="Jadwal presentasi kelompok pada mata kuliah yang Anda ikuti, lengkap dengan pemateri dan moderator."
