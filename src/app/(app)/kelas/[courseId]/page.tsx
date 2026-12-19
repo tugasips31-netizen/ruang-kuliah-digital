@@ -1,4 +1,4 @@
-﻿import type { Metadata } from "next";
+import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import {
@@ -77,6 +77,7 @@ import {
   TaskFields,
 } from "@/components/forms/entity-fields";
 import { AttendanceRing } from "@/components/domain";
+import { CampusScene } from "@/components/mascot/campus-scene";
 import {
   ATTENDANCE_LABELS,
   cn,
@@ -189,12 +190,14 @@ export default async function CourseWorkspacePage({
         <span className="truncate font-medium text-ink">{course.name}</span>
       </div>
 
-      <section className="hero-gradient card relative overflow-hidden p-5 sm:p-7">
+      <section className="hero-gradient hero-3d card relative overflow-hidden p-5 sm:p-7">
         <div
           className="pointer-events-none absolute -right-20 -top-24 h-64 w-64 rounded-full opacity-40 blur-3xl"
           style={{ background: "var(--glow-2)" }}
         />
-        <div className="relative flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
+        <div className="pointer-events-none absolute -bottom-16 left-8 h-40 w-40 rounded-full opacity-25 blur-3xl" style={{ background: "var(--glow-3)" }} />
+        <CampusScene kind={user.role === "admin" ? "admin" : user.role === "pj" ? "pj" : "mahasiswa"} className="page-hero-scene pointer-events-none" />
+        <div className="relative z-[2] flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               {course.code ? <Badge tone="primary">{course.code}</Badge> : null}
