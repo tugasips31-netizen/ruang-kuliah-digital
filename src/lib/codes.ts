@@ -1,7 +1,7 @@
-﻿import "server-only";
+import "server-only";
 
 import { createHash, randomInt } from "node:crypto";
-import { nowIso, sb } from "@/lib/db";
+import { newId, nowIso, sb } from "@/lib/db";
 import type { Role } from "@/lib/utils";
 
 /**
@@ -232,7 +232,6 @@ export async function getLoginLock(userId: string): Promise<LoginLockRow | undef
     is_active: isActive,
   };
 }
-
 export async function isLoginLocked(userId: string): Promise<boolean> {
   const lock = await getLoginLock(userId);
   return Boolean(lock?.locked_at);
@@ -328,6 +327,19 @@ export type RevealedCode = {
   role: Role;
   course_name: string | null;
   note: string | null;
+  name?: string | null;
+  phone?: string | null;
+  email?: string | null;
+};
+
+/** One freshly set access code, handed to its owner exactly once. */
+export type RevealedAccessCode = {
+  raw: string;
+  name: string;
+  phone: string | null;
+  email: string | null;
+  role: Role;
+  note: string | null;
 };
 
 type RevealBatch = { adminId: string; createdAt: number; codes: RevealedCode[] };
@@ -356,6 +368,40 @@ export function peekRevealBatch(batchId: string, adminId: string): RevealedCode[
 export function clearRevealBatch(batchId: string, adminId: string): void {
   const batch = revealStore.get(batchId);
   if (batch && batch.adminId === adminId) revealStore.delete(batchId);
+}
+
+/** Stage a single access-code reveal and return an opaque, short-lived id. */
+export function stageAccessCodeReveal(ownerId: string, entry: RevealedAccessCode): string {
+  const id = newId();
+  putRevealBatch(id, ownerId, [
+    {
+      id,
+      raw: entry.raw,
+      role: entry.role,
+      course_name: null,
+      note: entry.note,
+      name: entry.name,
+      phone: entry.phone,
+      email: entry.email,
+    },
+  ]);
+  return id;
+}
+
+/** Read a staged reveal. Must be called by its owner. Kept until TTL so
+ *  server-component double renders in dev don't consume the one-time code. */
+export function takeAccessCodeReveal(revealId: string, ownerId: string): RevealedAccessCode | null {
+  const batch = peekRevealBatch(revealId, ownerId);
+  if (!batch?.length) return null;
+  const entry = batch[0];
+  return {
+    raw: entry.raw,
+    name: entry.name ?? "",
+    phone: entry.phone ?? null,
+    email: entry.email ?? null,
+    role: entry.role,
+    note: entry.note,
+  };
 }
 
 export async function countCodesByRole(): Promise<Record<Role, { total: number; unused: number }>> {
