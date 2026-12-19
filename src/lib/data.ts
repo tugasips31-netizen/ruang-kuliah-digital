@@ -318,7 +318,7 @@ export async function getPjCourseIds(userId: string): Promise<string[]> {
 export async function listUserAccounts(search?: string): Promise<UserAccountRow[]> {
   let query = sb().from("users").select("id, full_name, email, nim, phone, role, is_active, access_code_hint, access_code_disabled, access_code_updated_at, created_at");
   const q = search?.trim();
-    if (q) query = query.or(`full_name.ilike.%${q}%,nim.ilike.%${q}%,email.ilike.%${q}%`);
+  if (q) query = query.or(`full_name.ilike.%${q}%,nim.ilike.%${q}%,email.ilike.%${q}%`);
   const { data } = await query.order("full_name");
   const rows = (data ?? []) as Array<Record<string, unknown>>;
   if (rows.length === 0) return [];
@@ -557,6 +557,7 @@ export async function getAttendanceOverview(semesterId?: string): Promise<Array<
   return result;
 }
 
+
 export async function listRecentActivity(limit = 60) { return listActivity(limit); }
 
 export async function getCourseAttendanceOverview(courseId: string) {
@@ -639,14 +640,14 @@ export async function listTasks(options?: { courseId?: string; limit?: number; s
       status: r.status as TaskRow["status"], attachment_id: (r.attachment_id as string | null) ?? null,
       attachment_name: attachment?.original_name ?? null, attachment_size: (attachment?.size as number | null) ?? null,
       created_by_name: creator?.full_name ?? null, created_at: r.created_at as string, updated_at: r.updated_at as string,
-    };
+    } as TaskRow;
   });
-  if (options?.upcoming) {
-    const now = jakartaNow().date;
-    rows = rows.filter((r) => !r.due_date || r.due_date >= now);
-    rows.sort((a, b) => (a.due_date ?? "9999-99-99").localeCompare(b.due_date ?? "9999-99-99"));
-  }
-  if (options?.limit) rows = rows.slice(0, options.limit);
+  rows.sort((a, b) => {
+    const da = a.due_date ?? "9999-12-31"; const db = b.due_date ?? "9999-12-31";
+    if (da !== db) return da.localeCompare(db);
+    return b.created_at.localeCompare(a.created_at);
+  });
+  if (options?.limit) rows = rows.slice(0, Math.max(1, options.limit));
   return rows;
 }
 
@@ -667,82 +668,64 @@ export async function getTask(id: string): Promise<TaskRow | undefined> {
   };
 }
 
-export async function listPresentations(courseId: string): Promise<PresentationRow[]> {
-  const { data } = await sb().from("presentations").select("*, course:courses(name)").eq("course_id", courseId).order("meeting_no", { ascending: true, nullsFirst: false }).order("date", { ascending: true, nullsFirst: false });
-  return ((data ?? []) as Array<Record<string, unknown>>).map((r) => {
-    const c = one(r.course as any) as { name?: string } | null;
+export async function listPresentations(options?: { courseId?: string; limit?: number; upcoming?: boolean }): Promise<PresentationRow[]> {
+  let query = sb().from("presentations").select("*, course:courses(name)");
+  if (options?.courseId) query = query.eq("course_id", options.courseId);
+  if (options?.upcoming) query = query.neq("status", "selesai");
+  const { data } = await query.order("created_at", { ascending: false });
+  let rows = ((data ?? []) as Array<Record<string, unknown>>).map((r) => {
+    const course = one(r.course as any) as { name?: string } | null;
     return {
-      id: r.id as string, course_id: r.course_id as string, course_name: c?.name ?? "",
+      id: r.id as string, course_id: r.course_id as string, course_name: course?.name ?? "",
       meeting_no: (r.meeting_no as number | null) ?? null, date: (r.date as string | null) ?? null,
       group_name: (r.group_name as string | null) ?? null, title: (r.title as string | null) ?? null,
       moderator: (r.moderator as string | null) ?? null, presenters: (r.presenters as string | null) ?? null,
       members: (r.members as string | null) ?? null, status: r.status as PresentationRow["status"],
-      execution_notes: (r.execution_notes as string | null) ?? null,
-      created_at: r.created_at as string, updated_at: r.updated_at as string,
-    };
+      execution_notes: (r.execution_notes as string | null) ?? null, created_at: r.created_at as string, updated_at: r.updated_at as string,
+    } as PresentationRow;
   });
+  rows.sort((a, b) => {
+    const da = a.date ?? "9999-12-31"; const db = b.date ?? "9999-12-31";
+    if (da !== db) return da.localeCompare(db);
+    return (a.meeting_no ?? 999) - (b.meeting_no ?? 999);
+  });
+  if (options?.limit) rows = rows.slice(0, Math.max(1, options.limit));
+  return rows;
 }
 
 export async function getPresentation(id: string): Promise<PresentationRow | undefined> {
   const { data } = await sb().from("presentations").select("*, course:courses(name)").eq("id", id).maybeSingle();
   if (!data) return undefined;
   const r = data as Record<string, unknown>;
-  const c = one(r.course as any) as { name?: string } | null;
+  const course = one(r.course as any) as { name?: string } | null;
   return {
-    id: r.id as string, course_id: r.course_id as string, course_name: c?.name ?? "",
+    id: r.id as string, course_id: r.course_id as string, course_name: course?.name ?? "",
     meeting_no: (r.meeting_no as number | null) ?? null, date: (r.date as string | null) ?? null,
     group_name: (r.group_name as string | null) ?? null, title: (r.title as string | null) ?? null,
     moderator: (r.moderator as string | null) ?? null, presenters: (r.presenters as string | null) ?? null,
     members: (r.members as string | null) ?? null, status: r.status as PresentationRow["status"],
-    execution_notes: (r.execution_notes as string | null) ?? null,
-    created_at: r.created_at as string, updated_at: r.updated_at as string,
+    execution_notes: (r.execution_notes as string | null) ?? null, created_at: r.created_at as string, updated_at: r.updated_at as string,
   };
 }
 
-export async function listAllPresentations(options?: { courseId?: string; limit?: number; search?: string }): Promise<PresentationRow[]> {
-  let query = sb().from("presentations").select("*, course:courses(name)");
-  if (options?.courseId) query = query.eq("course_id", options.courseId);
-  if (options?.search?.trim()) {
-    const t = options.search.trim();
-    query = query.or(`title.ilike.%${t}%,group_name.ilike.%${t}%,presenters.ilike.%${t}%,moderator.ilike.%${t}%`);
-  }
-  const { data } = await query.order("updated_at", { ascending: false });
-  let rows = ((data ?? []) as Array<Record<string, unknown>>).map((r) => {
-    const c = one(r.course as any) as { name?: string } | null;
-    return {
-      id: r.id as string, course_id: r.course_id as string, course_name: c?.name ?? "",
-      meeting_no: (r.meeting_no as number | null) ?? null, date: (r.date as string | null) ?? null,
-      group_name: (r.group_name as string | null) ?? null, title: (r.title as string | null) ?? null,
-      moderator: (r.moderator as string | null) ?? null, presenters: (r.presenters as string | null) ?? null,
-      members: (r.members as string | null) ?? null, status: r.status as PresentationRow["status"],
-      execution_notes: (r.execution_notes as string | null) ?? null,
-      created_at: r.created_at as string, updated_at: r.updated_at as string,
-    };
-  });
-  if (options?.limit) rows = rows.slice(0, options.limit);
-  return rows;
-}
-
-export async function listAnnouncements(options?: { courseId?: string | null; limit?: number; search?: string }): Promise<AnnouncementRow[]> {
+export async function listAnnouncements(options?: { courseId?: string | null; limit?: number; includeGlobal?: boolean; search?: string }): Promise<AnnouncementRow[]> {
   let query = sb().from("announcements").select("*, course:courses(name), creator:users!announcements_created_by_fkey(full_name)");
   if (options?.courseId !== undefined) {
-    query = options.courseId ? query.eq("course_id", options.courseId) : query.is("course_id", null);
+    if (options.courseId === null) query = query.is("course_id", null);
+    else query = query.eq("course_id", options.courseId);
   }
-  if (options?.search?.trim()) {
-    const t = options.search.trim();
-    query = query.or(`title.ilike.%${t}%,content.ilike.%${t}%`);
-  }
+  if (options?.search?.trim()) { const t = options.search.trim(); query = query.or(`title.ilike.%${t}%,content.ilike.%${t}%`); }
   const { data } = await query.order("created_at", { ascending: false });
   let rows = ((data ?? []) as Array<Record<string, unknown>>).map((r) => {
-    const c = one(r.course as any) as { name?: string } | null;
-    const u = one(r.creator as any) as { full_name?: string } | null;
+    const course = one(r.course as any) as { name?: string } | null;
+    const creator = one(r.creator as any) as { full_name?: string } | null;
     return {
-      id: r.id as string, course_id: (r.course_id as string | null) ?? null, course_name: c?.name ?? null,
+      id: r.id as string, course_id: (r.course_id as string | null) ?? null, course_name: course?.name ?? null,
       title: r.title as string, content: r.content as string, priority: r.priority as AnnouncementRow["priority"],
-      created_by_name: u?.full_name ?? null, created_at: r.created_at as string, updated_at: r.updated_at as string,
-    };
+      created_by_name: creator?.full_name ?? null, created_at: r.created_at as string, updated_at: r.updated_at as string,
+    } as AnnouncementRow;
   });
-  if (options?.limit) rows = rows.slice(0, options.limit);
+  if (options?.limit) rows = rows.slice(0, Math.max(1, options.limit));
   return rows;
 }
 
@@ -750,220 +733,225 @@ export async function getAnnouncement(id: string): Promise<AnnouncementRow | und
   const { data } = await sb().from("announcements").select("*, course:courses(name), creator:users!announcements_created_by_fkey(full_name)").eq("id", id).maybeSingle();
   if (!data) return undefined;
   const r = data as Record<string, unknown>;
-  const c = one(r.course as any) as { name?: string } | null;
-  const u = one(r.creator as any) as { full_name?: string } | null;
+  const course = one(r.course as any) as { name?: string } | null;
+  const creator = one(r.creator as any) as { full_name?: string } | null;
   return {
-    id: r.id as string, course_id: (r.course_id as string | null) ?? null, course_name: c?.name ?? null,
+    id: r.id as string, course_id: (r.course_id as string | null) ?? null, course_name: course?.name ?? null,
     title: r.title as string, content: r.content as string, priority: r.priority as AnnouncementRow["priority"],
-    created_by_name: u?.full_name ?? null, created_at: r.created_at as string, updated_at: r.updated_at as string,
+    created_by_name: creator?.full_name ?? null, created_at: r.created_at as string, updated_at: r.updated_at as string,
   };
 }
 
-export async function listMaterials(options?: { courseId?: string; limit?: number; search?: string }): Promise<MaterialRow[]> {
+export async function listMaterials(options?: { courseId?: string; limit?: number }): Promise<MaterialRow[]> {
   let query = sb().from("materials").select("*, course:courses(name), file:files(original_name, size), creator:users!materials_created_by_fkey(full_name)");
   if (options?.courseId) query = query.eq("course_id", options.courseId);
-  if (options?.search?.trim()) { const t = options.search.trim(); query = query.or(`title.ilike.%${t}%,description.ilike.%${t}%`); }
   const { data } = await query.order("created_at", { ascending: false });
   let rows = ((data ?? []) as Array<Record<string, unknown>>).map((r) => {
-    const c = one(r.course as any) as { name?: string } | null;
-    const f = one(r.file as any) as { original_name?: string; size?: number } | null;
-    const u = one(r.creator as any) as { full_name?: string } | null;
+    const course = one(r.course as any) as { name?: string } | null;
+    const file = one(r.file as any) as { original_name?: string; size?: number } | null;
+    const creator = one(r.creator as any) as { full_name?: string } | null;
     return {
-      id: r.id as string, course_id: r.course_id as string, course_name: c?.name ?? "",
+      id: r.id as string, course_id: r.course_id as string, course_name: course?.name ?? "",
       title: r.title as string, description: (r.description as string | null) ?? null,
       category: (r.category as string | null) ?? null, type: r.type as MaterialRow["type"],
-      file_id: (r.file_id as string | null) ?? null, file_name: f?.original_name ?? null, file_size: (f?.size as number | null) ?? null,
-      external_url: (r.external_url as string | null) ?? null, created_by_name: u?.full_name ?? null,
-      created_at: r.created_at as string,
-    };
+      file_id: (r.file_id as string | null) ?? null, file_name: file?.original_name ?? null, file_size: (file?.size as number | null) ?? null,
+      external_url: (r.external_url as string | null) ?? null, created_by_name: creator?.full_name ?? null, created_at: r.created_at as string,
+    } as MaterialRow;
   });
-  if (options?.limit) rows = rows.slice(0, options.limit);
+  if (options?.limit) rows = rows.slice(0, Math.max(1, options.limit));
   return rows;
 }
 
-export async function listRecentMaterialsByCourse(courseId: string, limit = 6): Promise<MaterialRow[]> {
-  return listMaterials({ courseId, limit });
+export async function getMaterial(id: string): Promise<MaterialRow | undefined> {
+  const { data } = await sb().from("materials").select("*, course:courses(name), file:files(original_name, size), creator:users!materials_created_by_fkey(full_name)").eq("id", id).maybeSingle();
+  if (!data) return undefined;
+  const r = data as Record<string, unknown>;
+  const course = one(r.course as any) as { name?: string } | null;
+  const file = one(r.file as any) as { original_name?: string; size?: number } | null;
+  const creator = one(r.creator as any) as { full_name?: string } | null;
+  return {
+    id: r.id as string, course_id: r.course_id as string, course_name: course?.name ?? "",
+    title: r.title as string, description: (r.description as string | null) ?? null,
+    category: (r.category as string | null) ?? null, type: r.type as MaterialRow["type"],
+    file_id: (r.file_id as string | null) ?? null, file_name: file?.original_name ?? null, file_size: (file?.size as number | null) ?? null,
+    external_url: (r.external_url as string | null) ?? null, created_by_name: creator?.full_name ?? null, created_at: r.created_at as string,
+  };
 }
 
-export async function listNotifications(userId: string, limit = 40): Promise<NotificationRow[]> {
-  const { data } = await sb().from("notifications").select("id, title, message, type, link, is_read, created_at").eq("user_id", userId).order("created_at", { ascending: false }).limit(limit);
-  return ((data ?? []) as Array<Record<string, unknown>>).map((r) => ({ ...r, is_read: boolInt(r.is_read) } as NotificationRow));
+export async function listNotifications(userId: string, limit = 60): Promise<NotificationRow[]> {
+  const { data } = await sb().from("notifications").select("id, title, message, type, link, is_read, created_at").eq("user_id", userId).order("created_at", { ascending: false }).limit(Math.max(1, limit));
+  return ((data ?? []) as Array<Record<string, unknown>>).map((r) => ({
+    id: r.id as string, title: r.title as string, message: (r.message as string | null) ?? null,
+    type: r.type as string, link: (r.link as string | null) ?? null, is_read: boolInt(r.is_read), created_at: r.created_at as string,
+  }));
 }
 
-export async function countUnreadNotifications(userId: string): Promise<number> {
+export async function unreadNotificationCount(userId: string): Promise<number> {
   const { count } = await sb().from("notifications").select("id", { count: "exact", head: true }).eq("user_id", userId).eq("is_read", false);
   return count ?? 0;
 }
 
-export async function listActivity(limit = 80, courseId?: string): Promise<ActivityRow[]> {
-  let query = sb().from("activity_log").select("id, action, entity, entity_id, description, created_at, user:users(full_name, role)");
-  if (courseId) query = query.eq("course_id", courseId);
-  const { data } = await query.order("created_at", { ascending: false }).limit(limit);
+export async function listActivity(limit = 60): Promise<ActivityRow[]> {
+  const { data } = await sb().from("activity_logs").select("id, action, entity, entity_id, description, created_at, user:users(full_name, role)").order("created_at", { ascending: false }).limit(Math.max(1, limit));
   return ((data ?? []) as Array<Record<string, unknown>>).map((r) => {
     const u = one(r.user as any) as { full_name?: string; role?: Role } | null;
-    return { id: r.id as string, user_name: u?.full_name ?? null, user_role: u?.role ?? null, action: r.action as string, entity: (r.entity as string | null) ?? null, entity_id: (r.entity_id as string | null) ?? null, description: (r.description as string | null) ?? null, created_at: r.created_at as string };
-  });
-}
-
-export async function getCourseSubmissionSummary(courseId: string): Promise<{ meetings: number; notes: number; tasks: number; presentations: number; announcements: number; attendance: number; materials: number }> {
-  const [meetings, notes, tasks, presentations, announcements, attendance, materials] = await Promise.all([
-    sb().from("meetings").select("id", { count: "exact", head: true }).eq("course_id", courseId),
-    sb().from("meeting_notes").select("id, meeting:meetings!inner(course_id)", { count: "exact", head: true }).eq("meeting.course_id", courseId),
-    sb().from("tasks").select("id", { count: "exact", head: true }).eq("course_id", courseId),
-    sb().from("presentations").select("id", { count: "exact", head: true }).eq("course_id", courseId),
-    sb().from("announcements").select("id", { count: "exact", head: true }).eq("course_id", courseId),
-    sb().from("attendance").select("id, meeting:meetings!inner(course_id)", { count: "exact", head: true }).eq("meeting.course_id", courseId),
-    sb().from("materials").select("id", { count: "exact", head: true }).eq("course_id", courseId),
-  ]);
-  return { meetings: meetings.count ?? 0, notes: notes.count ?? 0, tasks: tasks.count ?? 0, presentations: presentations.count ?? 0, announcements: announcements.count ?? 0, attendance: attendance.count ?? 0, materials: materials.count ?? 0 };
-}
-
-export async function getCourseReportSummary() {
-  const courses = await listCourses();
-  return Promise.all(courses.map(async (c) => ({ course: c, totals: await getCourseSubmissionSummary(c.id) })));
-}
-
-export async function listRecoveryRequests(): Promise<RecoveryRequestRow[]> {
-  const { data } = await sb().from("account_recovery_requests").select("*, user:users!account_recovery_requests_user_id_fkey(full_name, email, phone)").order("created_at", { ascending: false });
-  return ((data ?? []) as Array<Record<string, unknown>>).map((r) => {
-    const u = one(r.user as any) as { full_name?: string; email?: string; phone?: string } | null;
     return {
-      id: r.id as string, user_id: (r.user_id as string | null) ?? null, full_name: r.full_name as string,
-      contact: (r.contact as string | null) ?? null, matched: Boolean(r.matched),
-      status: r.status as RecoveryRequestRow["status"], note: (r.note as string | null) ?? null,
-      resolved_by: (r.resolved_by as string | null) ?? null, created_at: r.created_at as string,
-      resolved_at: (r.resolved_at as string | null) ?? null,
-      user_name: u?.full_name ?? null, user_email: u?.email ?? null, user_phone: u?.phone ?? null,
+      id: r.id as string, user_name: u?.full_name ?? null, user_role: (u?.role as Role | null) ?? null,
+      action: r.action as string, entity: (r.entity as string | null) ?? null, entity_id: (r.entity_id as string | null) ?? null,
+      description: (r.description as string | null) ?? null, created_at: r.created_at as string,
     };
   });
 }
 
-export async function listUserRecoveryRequests(userId: string): Promise<RecoveryRequestRow[]> {
-  const rows = await listRecoveryRequests();
-  return rows.filter((r) => r.user_id === userId);
+export async function countStats(): Promise<{
+  courses: number; students: number; pj: number; admins: number; tasksOpen: number; meetingsDone: number; presentationsUpcoming: number;
+}> {
+  const today = jakartaNow().date;
+  const [courses, students, pj, admins, tasksOpen, meetingsDone] = await Promise.all([
+    sb().from("courses").select("id", { count: "exact", head: true }),
+    sb().from("students").select("id", { count: "exact", head: true }),
+    sb().from("users").select("id", { count: "exact", head: true }).eq("role", "pj"),
+    sb().from("users").select("id", { count: "exact", head: true }).eq("role", "admin"),
+    sb().from("tasks").select("id", { count: "exact", head: true }).eq("status", "dibuka"),
+    sb().from("meetings").select("id", { count: "exact", head: true }).eq("status", "selesai"),
+  ]);
+  const { count: presentationsUpcoming } = await sb().from("presentations").select("id", { count: "exact", head: true }).neq("status", "selesai").gte("date", today);
+  return {
+    courses: courses.count ?? 0, students: students.count ?? 0, pj: pj.count ?? 0, admins: admins.count ?? 0,
+    tasksOpen: tasksOpen.count ?? 0, meetingsDone: meetingsDone.count ?? 0, presentationsUpcoming: presentationsUpcoming ?? 0,
+  };
 }
 
-export async function getPendingRecoveryRequestCount(): Promise<number> {
-  const { count } = await sb().from("account_recovery_requests").select("id", { count: "exact", head: true }).eq("status", "pending");
+export async function countPjStats(userId: string): Promise<{ courses: number; students: number; tasksOpen: number; presentationsUpcoming: number; meetingsDone: number; }> {
+  const courseIds = await getPjCourseIds(userId);
+  if (courseIds.length === 0) return { courses: 0, students: 0, tasksOpen: 0, presentationsUpcoming: 0, meetingsDone: 0 };
+  const today = jakartaNow().date;
+  const [{ data: enrolls }, { count: tasksOpen }, { count: presentationsUpcoming }, { count: meetingsDone }] = await Promise.all([
+    sb().from("course_students").select("student_id").in("course_id", courseIds),
+    sb().from("tasks").select("id", { count: "exact", head: true }).in("course_id", courseIds).eq("status", "dibuka"),
+    sb().from("presentations").select("id", { count: "exact", head: true }).in("course_id", courseIds).neq("status", "selesai").gte("date", today),
+    sb().from("meetings").select("id", { count: "exact", head: true }).in("course_id", courseIds).eq("status", "selesai"),
+  ]);
+  const studentIds = new Set(((enrolls ?? []) as Array<{ student_id: string }>).map((r) => r.student_id));
+  return { courses: courseIds.length, students: studentIds.size, tasksOpen: tasksOpen ?? 0, presentationsUpcoming: presentationsUpcoming ?? 0, meetingsDone: meetingsDone ?? 0 };
+}
+
+export async function getStudentCourseCount(studentId: string): Promise<number> {
+  const { count } = await sb().from("course_students").select("course_id", { count: "exact", head: true }).eq("student_id", studentId);
   return count ?? 0;
 }
-
-export async function getCourseStudentStats(courseId: string) {
-  const summary = await getCourseAttendanceSummary(courseId);
-  const total = summary.length;
-  const atRisk = summary.filter((r) => r.sessions > 0 && (r.hadir / r.sessions) < 0.75).length;
-  return { total, atRisk };
-}
-
-export async function getAdminDashboardStats() {
-  const semester = await getActiveSemester();
-  const [courses, pjs, students, locks, recovery, codes] = await Promise.all([
-    listCourses(semester ? { semesterId: semester.id } : undefined),
-    listPjUsers(),
-    sb().from("students").select("id", { count: "exact", head: true }),
-    countLoginLocks(),
-    getPendingRecoveryRequestCount(),
-    codeTotals(),
-  ]);
-  const { count: courseCount } = await sb().from("courses").select("id", { count: "exact", head: true });
-  return { semester, courses, pjCount: pjs.length, studentCount: students.count ?? 0, lockCount: locks, pendingRecovery: recovery, codeTotals: codes, courseCount: courseCount ?? 0 };
-}
-
-export type DashboardSchedule = Course & { next: { text: string; sortKey: number } };
-
-export function sortCoursesByUpcoming(courses: Course[]): DashboardSchedule[] {
-  return courses
-    .map((course) => ({ ...course, next: (require("@/lib/utils") as typeof import("@/lib/utils")).nextOccurrenceLabel(course.day, course.start_time) }))
-    .sort((a, b) => a.next.sortKey - b.next.sortKey || a.name.localeCompare(b.name, "id"));
-}
-
-// helper used by admin pages
-export async function getStudentStats() {
-  const { count } = await sb().from("students").select("id", { count: "exact", head: true });
-  const { data: users } = await sb().from("users").select("id").eq("role", "mahasiswa").eq("is_active", true);
-  return { students: count ?? 0, activeAccounts: (users ?? []).length };
-}
-export async function countPjUsers() { const { count } = await sb().from("users").select("id", { count: "exact", head: true }).eq("role", "pj"); return count ?? 0; }
-export async function countStudents() { const { count } = await sb().from("students").select("id", { count: "exact", head: true }); return count ?? 0; }
-export async function countStudentsByAngkatan() { const { data } = await sb().from("students").select("angkatan"); const map = new Map<string, number>(); for (const r of (data ?? []) as Array<{angkatan:string|null}>) { const k = r.angkatan || "Belum diisi"; map.set(k,(map.get(k)??0)+1);} return Array.from(map, ([angkatan,count])=>({angkatan,count})).sort((a,b)=>b.angkatan.localeCompare(a.angkatan)); }
-export async function countCourses() { const { count } = await sb().from("courses").select("id", { count: "exact", head: true }); return count ?? 0; }
-export async function countAnnouncements() { const { count } = await sb().from("announcements").select("id", { count: "exact", head: true }); return count ?? 0; }
-
-export async function getCourseStudentProfile(studentId: string, courseId: string): Promise<StudentRow | undefined> {
-  const { data: enroll } = await sb().from("course_students").select("student_id").eq("course_id", courseId).eq("student_id", studentId).maybeSingle();
-  if (!enroll) return undefined;
-  return getStudent(studentId);
-}
-
-export async function listStudentCourseIds(studentId: string): Promise<string[]> {
+export async function getStudentCourseIds(studentId: string): Promise<string[]> {
   const { data } = await sb().from("course_students").select("course_id").eq("student_id", studentId);
   return ((data ?? []) as Array<{ course_id: string }>).map((r) => r.course_id);
 }
+export async function listCoursesForStudent(studentId: string): Promise<Course[]> {
+  const ids = await getStudentCourseIds(studentId);
+  if (ids.length === 0) return [];
+  const { data } = await sb().from("courses").select(COURSE_SELECT).in("id", ids);
+  return sortCourses(await hydrateCourses((data ?? []) as Array<Record<string, unknown>>));
+}
+export async function getStudentOpenTaskCount(studentId: string): Promise<number> {
+  const ids = await getStudentCourseIds(studentId);
+  if (ids.length === 0) return 0;
+  const { count } = await sb().from("tasks").select("id", { count: "exact", head: true }).in("course_id", ids).eq("status", "dibuka");
+  return count ?? 0;
+}
+export async function getStudentAttendanceTotals(studentId: string): Promise<{ hadir: number; izin: number; sakit: number; alfa: number; total: number; sessions: number; }> {
+  const { data } = await sb().from("attendance").select("status").eq("student_id", studentId);
+  let hadir = 0, izin = 0, sakit = 0, alfa = 0;
+  for (const row of (data ?? []) as Array<{ status: string }>) {
+    if (row.status === "hadir") hadir++; else if (row.status === "izin") izin++; else if (row.status === "sakit") sakit++; else if (row.status === "alfa") alfa++;
+  }
+  const total = hadir + izin + sakit + alfa;
+  return { hadir, izin, sakit, alfa, total, sessions: total };
+}
+export async function getRecentMeetings(limit = 8): Promise<Array<{ id: string; meeting_no: number; date: string | null; status: string; course_name: string; course_id: string; }>> {
+  const { data } = await sb().from("meetings").select("id, meeting_no, date, status, course_id, course:courses(name)").order("date", { ascending: false, nullsFirst: false }).order("created_at", { ascending: false }).limit(Math.max(1, limit));
+  return ((data ?? []) as Array<Record<string, unknown>>).map((r) => {
+    const course = one(r.course as any) as { name?: string } | null;
+    return { id: r.id as string, meeting_no: Number(r.meeting_no), date: (r.date as string | null) ?? null, status: r.status as string, course_name: course?.name ?? "", course_id: r.course_id as string };
+  });
+}
+export async function getPjCourses(userId: string): Promise<Course[]> { return listCourses({ pjUserId: userId }); }
+export async function getCourseTasksCount(courseId: string): Promise<number> { const { count } = await sb().from("tasks").select("id", { count: "exact", head: true }).eq("course_id", courseId); return count ?? 0; }
+export async function getCoursePresentationsCount(courseId: string): Promise<number> { const { count } = await sb().from("presentations").select("id", { count: "exact", head: true }).eq("course_id", courseId); return count ?? 0; }
+export async function getCourseMaterialsCount(courseId: string): Promise<number> { const { count } = await sb().from("materials").select("id", { count: "exact", head: true }).eq("course_id", courseId); return count ?? 0; }
 
-export async function listAllStudents(search?: string): Promise<StudentRow[]> {
-  let query = sb().from("students").select("id, user_id, nim, name, email, phone, angkatan, created_at, user:users(email, is_active)");
-  const q = search?.trim();
-  if (q) query = query.or(`name.ilike.%${q}%,nim.ilike.%${q}%,email.ilike.%${q}%`);
-  const { data } = await query.order("name");
+export async function countUserAccounts(): Promise<number> { const { count } = await sb().from("users").select("id", { count: "exact", head: true }); return count ?? 0; }
+export async function listStudents(): Promise<Array<StudentRow & { course_count: number }>> {
+  const { data } = await sb().from("students").select("id, user_id, nim, name, email, phone, angkatan, created_at, user:users(email, is_active)").order("name");
   const rows = (data ?? []) as Array<Record<string, unknown>>;
   if (rows.length === 0) return [];
-  const ids = rows.map((r) => r.id as string);
-  const { data: enrolls } = await sb().from("course_students").select("student_id").in("student_id", ids);
-  const counts = new Map<string, number>();
-  for (const e of (enrolls ?? []) as Array<{ student_id: string }>) counts.set(e.student_id, (counts.get(e.student_id) ?? 0) + 1);
+  const { data: enrolls } = await sb().from("course_students").select("student_id").in("student_id", rows.map((r) => r.id as string));
+  const cc = new Map<string, number>();
+  for (const e of (enrolls ?? []) as Array<{ student_id: string }>) cc.set(e.student_id, (cc.get(e.student_id) ?? 0) + 1);
   return rows.map((r) => {
     const u = one(r.user as any) as { email?: string; is_active?: boolean } | null;
     return {
-      id: r.id as string, user_id: (r.user_id as string | null) ?? null, nim: publicNim(r.nim as string | null),
-      name: r.name as string, email: (r.email as string | null) ?? null, phone: (r.phone as string | null) ?? null,
+      id: r.id as string, user_id: (r.user_id as string | null) ?? null,
+      nim: publicNim(r.nim as string | null), name: r.name as string,
+      email: (r.email as string | null) ?? null, phone: (r.phone as string | null) ?? null,
       angkatan: (r.angkatan as string | null) ?? null, created_at: r.created_at as string,
       account_email: u?.email ?? null, account_active: u ? boolInt(u.is_active) : null,
-      course_count: counts.get(r.id as string) ?? 0,
+      course_count: cc.get(r.id as string) ?? 0,
     };
   });
 }
 
-export async function listStudentCourses(studentId: string): Promise<Course[]> {
-  const { data } = await sb().from("course_students").select("course_id").eq("student_id", studentId);
-  const ids = ((data ?? []) as Array<{ course_id: string }>).map((r) => r.course_id);
-  if (ids.length === 0) return [];
-  const { data: rows } = await sb().from("courses").select(COURSE_SELECT).in("id", ids);
-  return sortCourses(await hydrateCourses((rows ?? []) as Array<Record<string, unknown>>));
+export async function listRecoveryRequests(): Promise<RecoveryRequestRow[]> {
+  try {
+    const { data, error } = await sb()
+      .from("access_code_recovery_requests")
+      .select("id, user_id, full_name, contact, matched, status, note, resolved_by, created_at, resolved_at, user:users!access_code_recovery_requests_user_id_fkey(full_name, email, phone)")
+      .order("created_at", { ascending: false })
+      .limit(50);
+    if (error) return [];
+    return ((data ?? []) as Array<Record<string, unknown>>).map((r) => {
+      const u = one(r.user as any) as { full_name?: string; email?: string; phone?: string } | null;
+      return {
+        id: r.id as string,
+        user_id: (r.user_id as string | null) ?? null,
+        full_name: r.full_name as string,
+        contact: (r.contact as string | null) ?? null,
+        matched: Boolean(r.matched),
+        status: (r.status as RecoveryRequestRow["status"]) ?? "pending",
+        note: (r.note as string | null) ?? null,
+        resolved_by: (r.resolved_by as string | null) ?? null,
+        created_at: r.created_at as string,
+        resolved_at: (r.resolved_at as string | null) ?? null,
+        user_name: u?.full_name ?? null,
+        user_email: u?.email ?? null,
+        user_phone: u?.phone ?? null,
+      };
+    });
+  } catch {
+    return [];
+  }
 }
 
-export async function listStudentTasks(studentId: string, limit?: number): Promise<TaskRow[]> {
-  const { data } = await sb().from("course_students").select("course_id").eq("student_id", studentId);
-  const ids = ((data ?? []) as Array<{ course_id: string }>).map((r) => r.course_id);
-  if (ids.length === 0) return [];
-  const { data: rows } = await sb().from("tasks").select("*, course:courses(name, code), attachment:files(original_name, size), creator:users!tasks_created_by_fkey(full_name)").in("course_id", ids).order("created_at", { ascending: false });
-  let result = ((rows ?? []) as Array<Record<string, unknown>>).map((r) => {
-    const course = one(r.course as any) as { name?: string; code?: string | null } | null;
-    const attachment = one(r.attachment as any) as { original_name?: string; size?: number } | null;
-    const creator = one(r.creator as any) as { full_name?: string } | null;
+
+export type NotificationPrefs = {
+  push_enabled: boolean;
+  task_reminders: boolean;
+  announcements: boolean;
+  schedule_changes: boolean;
+  attendance_reminders: boolean;
+  recovery_alerts: boolean;
+};
+
+export async function getNotificationPreferences(userId: string): Promise<NotificationPrefs> {
+  const defaults: NotificationPrefs = { push_enabled: true, task_reminders: true, announcements: true, schedule_changes: true, attendance_reminders: true, recovery_alerts: true };
+  try {
+    const { data, error } = await sb().from("notification_preferences").select("*").eq("user_id", userId).maybeSingle();
+    if (error || !data) return defaults;
+    const r = data as Record<string, unknown>;
     return {
-      id: r.id as string, course_id: r.course_id as string, course_name: course?.name ?? "", course_code: course?.code ?? null,
-      title: r.title as string, description: (r.description as string | null) ?? null,
-      given_date: (r.given_date as string | null) ?? null, due_date: (r.due_date as string | null) ?? null,
-      status: r.status as TaskRow["status"], attachment_id: (r.attachment_id as string | null) ?? null,
-      attachment_name: attachment?.original_name ?? null, attachment_size: (attachment?.size as number | null) ?? null,
-      created_by_name: creator?.full_name ?? null, created_at: r.created_at as string, updated_at: r.updated_at as string,
+      push_enabled: Boolean(r.push_enabled ?? true),
+      task_reminders: Boolean(r.task_reminders ?? true),
+      announcements: Boolean(r.announcements ?? true),
+      schedule_changes: Boolean(r.schedule_changes ?? true),
+      attendance_reminders: Boolean(r.attendance_reminders ?? true),
+      recovery_alerts: Boolean(r.recovery_alerts ?? true),
     };
-  });
-  if (limit) result = result.slice(0, limit);
-  return result;
-}
-
-export async function listStudentAnnouncements(studentId: string, limit?: number): Promise<AnnouncementRow[]> {
-  const { data } = await sb().from("course_students").select("course_id").eq("student_id", studentId);
-  const ids = ((data ?? []) as Array<{ course_id: string }>).map((r) => r.course_id);
-  // announcements for enrolled courses OR global (course_id is null)
-  let query = sb().from("announcements").select("*, course:courses(name), creator:users!announcements_created_by_fkey(full_name)");
-  const { data: rows } = await query.order("created_at", { ascending: false });
-  let result = ((rows ?? []) as Array<Record<string, unknown>>).map((r) => {
-    const c = one(r.course as any) as { name?: string } | null;
-    const u = one(r.creator as any) as { full_name?: string } | null;
-    return { id: r.id as string, course_id: (r.course_id as string | null) ?? null, course_name: c?.name ?? null, title: r.title as string, content: r.content as string, priority: r.priority as AnnouncementRow["priority"], created_by_name: u?.full_name ?? null, created_at: r.created_at as string, updated_at: r.updated_at as string };
-  }).filter((a) => a.course_id === null || ids.includes(a.course_id));
-  if (limit) result = result.slice(0, limit);
-  return result;
+  } catch { return defaults; }
 }
