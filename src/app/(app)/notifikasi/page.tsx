@@ -29,7 +29,7 @@ export default async function NotificationsPage() {
 
   return (
     <div className="space-y-5">
-      <PageHeader
+      <PageHeader scene="default"
         eyebrow="Akun"
         title="Notifikasi"
         description="Riwayat pemberitahuan tentang tugas, pengumuman, presentasi, dan aktivitas kelas Anda."
