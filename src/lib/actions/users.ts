@@ -2,13 +2,12 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { randomUUID } from "node:crypto";
-import { ensureThemePreference, requireAdmin } from "@/lib/auth";
+import { ensureThemePreference, requireAdmin, revokeOtherSessions } from "@/lib/auth";
 import { newId, nowIso, pendingNim, sb } from "@/lib/db";
 import { actionError, actionOk, emailError, field, friendlyDbError, optionalField } from "@/lib/action-utils";
 import type { ActionState } from "@/lib/action-state";
-import { generateAccessCode, type GeneratedAccessCode } from "@/lib/access-codes";
-import { clearLoginLock, getLoginLock, putRevealBatch, type RevealedCode } from "@/lib/codes";
+import { generateAccessCode, manualAccessCode, type GeneratedAccessCode } from "@/lib/access-codes";
+import { clearLoginLock, getLoginLock, nameLockKey, stageAccessCodeReveal } from "@/lib/codes";
 import { closePjHistoryForCourse, closePjHistoryForUser, recordPjAssignment } from "@/lib/pj-history";
 import { logActivity, notifyUser } from "@/lib/notify";
 import type { Role } from "@/lib/utils";
@@ -16,6 +15,13 @@ import type { Role } from "@/lib/utils";
 const ROLES: Role[] = ["admin", "pj", "mahasiswa"];
 
 function refresh() { revalidatePath("/", "layout"); }
+
+async function invalidateAccess(userId: string, adminId: string, fullName: string) {
+  if (userId === adminId) await revokeOtherSessions(userId);
+  else await sb().from("sessions").delete().eq("user_id", userId);
+  await clearLoginLock(userId);
+  await clearLoginLock(nameLockKey(fullName));
+}
 
 function readRole(formData: FormData): Role {
   const value = field(formData, "role", 20);
@@ -57,23 +63,25 @@ async function assignPjCourses(userId: string, courseIds: string[], assignedBy: 
   await sb().from("pj_assignments").delete().eq("user_id", userId);
 
   for (const courseId of courseIds) {
-    // close previous holder for this course
     await closePjHistoryForCourse(courseId, assignedBy);
     await sb().from("pj_assignments").upsert({ id: newId(), course_id: courseId, user_id: userId, created_at: nowIso() }, { onConflict: "course_id" });
     await recordPjAssignment(courseId, userId, assignedBy);
   }
 }
 
-function revealCode(adminId: string, userId: string, role: Role, code: GeneratedAccessCode, note?: string | null, courseName?: string | null) {
-  const batchId = randomUUID();
-  const entry: RevealedCode = { id: userId, raw: code.raw, role, course_name: courseName ?? null, note: note ?? null };
-  putRevealBatch(batchId, adminId, [entry]);
-  redirect(`/admin/pengguna?reveal=${batchId}`);
-}
-
 async function nimClash(nim: string, excludeUserId: string) {
   const { data } = await sb().from("users").select("id").eq("nim", nim).neq("id", excludeUserId).maybeSingle();
   return Boolean(data);
+}
+
+function resolveAccessCode(formData: FormData): GeneratedAccessCode | { error: string } {
+  const manual = optionalField(formData, "access_code", 64);
+  if (manual) {
+    const built = manualAccessCode(manual);
+    if (!built) return { error: "Kode akses manual tidak valid. Gunakan 6-32 karakter huruf/angka." };
+    return built;
+  }
+  return generateAccessCode();
 }
 
 export async function createAccountAction(_state: ActionState, formData: FormData): Promise<ActionState> {
@@ -101,7 +109,8 @@ export async function createAccountAction(_state: ActionState, formData: FormDat
   const { data: existingUser } = await sb().from("users").select("id").eq("email", email).maybeSingle();
   if (existingUser) return actionError("Email sudah terdaftar. Gunakan email lain.");
 
-  const accessCode = generateAccessCode();
+  const accessCode = resolveAccessCode(formData);
+  if ("error" in accessCode) return actionError(accessCode.error);
   const userId = newId();
   const now = nowIso();
 
@@ -109,7 +118,7 @@ export async function createAccountAction(_state: ActionState, formData: FormDat
     const { error: insErr } = await sb().from("users").insert({
       id: userId, email, password_hash: "disabled", full_name: fullName, role,
       is_active: true, nim, phone, access_code_hash: accessCode.hash, access_code_hint: accessCode.hint,
-      access_code_updated_at: now, access_code_disabled: false, created_at: now, updated_at: now,
+            access_code_updated_at: now, access_code_disabled: false, created_at: now, updated_at: now,
     });
     if (insErr) throw insErr;
 
@@ -118,9 +127,7 @@ export async function createAccountAction(_state: ActionState, formData: FormDat
     if (role === "mahasiswa") {
       const inStudents = await studentIdentityConflicts(nim, null, userId);
       if (inStudents) {
-        // link existing student row
         if (inStudents.user_id && inStudents.user_id !== userId) {
-          // unlink old owner
           await sb().from("students").update({ user_id: null, updated_at: now }).eq("id", inStudents.id);
         }
         await sb().from("students").update({ user_id: userId, name: fullName, nim: nim || inStudents.nim, email, phone, updated_at: now }).eq("id", inStudents.id);
@@ -140,19 +147,27 @@ export async function createAccountAction(_state: ActionState, formData: FormDat
     await logActivity(admin.id, "create", "account", userId, `Menambahkan akun ${role} ${fullName}`);
     await notifyUser(userId, {
       title: "Akun aktif",
-      message: "Akun Ruang Kuliah Digital Anda telah dibuat. Simpan kode akses dari admin.",
+      message: "Akun Ruang Kuliah Digital Anda telah dibuat. Minta kode akses ke admin.",
       type: "account",
       link: "/profil",
     });
     refresh();
+    const revealId = stageAccessCodeReveal(admin.id, {
+      raw: accessCode.raw,
+      name: fullName,
+      phone: phone || null,
+      email,
+      role,
+      note: "Akun baru dibuat",
+    });
+    redirect(`/admin/pengguna?ok=created&reveal=${revealId}`);
   } catch (error) {
+    const e = error as any;
+    if (e && typeof e === "object" && "digest" in e && String(e.digest).startsWith("NEXT_")) throw e;
     const message = error instanceof Error ? error.message : "";
     if (message.includes("sudah memiliki akun") || message.includes("sudah terdaftar")) return actionError(message);
     return actionError(friendlyDbError(error));
   }
-
-  revealCode(admin.id, userId, role, accessCode, `Kode akses untuk ${fullName}`);
-  return actionOk("Akun dibuat.");
 }
 
 export async function updateAccountAction(_state: ActionState, formData: FormData): Promise<ActionState> {
@@ -181,11 +196,9 @@ export async function updateAccountAction(_state: ActionState, formData: FormDat
       const { data: student } = await sb().from("students").select("id, nim").eq("user_id", userId).maybeSingle();
       if (student) {
         await sb().from("students").update({ name: fullName, nim: nim || (student.nim as string) || pendingNim(), email, phone, updated_at: nowIso() }).eq("id", student.id);
-        // if course_ids were submitted (field present) replace enrollments
-        if (formData.has("course_ids") || courseIds.length > 0) {
-          await sb().from("course_students").delete().eq("student_id", student.id);
-          await enrollStudent(student.id as string, courseIds);
-        }
+        // Always replace the enrollment set: an empty selection means "hapus semua".
+        await sb().from("course_students").delete().eq("student_id", student.id);
+        await enrollStudent(student.id as string, courseIds);
       }
     } else if (existing.role === "pj") {
       await assignPjCourses(userId, courseIds, admin.id);
@@ -199,23 +212,62 @@ export async function updateAccountAction(_state: ActionState, formData: FormDat
   }
 }
 
+export async function setAccessCodeAction(_state: ActionState, formData: FormData): Promise<ActionState> {
+  const admin = await requireAdmin();
+  const userId = field(formData, "user_id", 60);
+  const raw = field(formData, "new_access_code", 64);
+  const { data: user } = await sb().from("users").select("id, full_name, role, phone, email").eq("id", userId).maybeSingle();
+  if (!user) return actionError("Akun tidak ditemukan.");
+
+  const code = manualAccessCode(raw);
+  if (!code) return actionError("Kode akses tidak valid. Gunakan 6-32 karakter huruf/angka (contoh: AFIFAH2026).");
+
+  const { error } = await sb().from("users").update({
+    access_code_hash: code.hash,
+    access_code_hint: code.hint,
+    access_code_updated_at: nowIso(),
+    access_code_disabled: false,
+    updated_at: nowIso(),
+  }).eq("id", userId);
+  if (error) return actionError(friendlyDbError(error));
+  await invalidateAccess(userId, admin.id, user.full_name as string);
+  await logActivity(admin.id, "update", "account", userId, `Mengatur kode akses manual untuk ${user.full_name}`);
+  refresh();
+  const revealId = stageAccessCodeReveal(admin.id, {
+    raw: code.raw,
+    name: user.full_name as string,
+    phone: (user.phone as string) || null,
+    email: (user.email as string) || null,
+        role: user.role as Role,
+    note: "Kode akses diatur manual oleh admin",
+  });
+  redirect(`/admin/pengguna?ok=reset&reveal=${revealId}`);
+}
+
 export async function resetAccessCodeAction(formData: FormData): Promise<void> {
   const admin = await requireAdmin();
   const userId = field(formData, "user_id", 60);
-  if (userId === admin.id) redirect("/admin/kode-akses");
-  const { data: user } = await sb().from("users").select("id, role, full_name").eq("id", userId).maybeSingle();
+  const { data: user } = await sb().from("users").select("id, role, full_name, phone, email").eq("id", userId).maybeSingle();
   if (!user) redirect("/admin/pengguna?error=notfound");
 
   const code = generateAccessCode();
-  await sb().from("users").update({
+  const { error } = await sb().from("users").update({
     access_code_hash: code.hash, access_code_hint: code.hint, access_code_updated_at: nowIso(),
     access_code_disabled: false, updated_at: nowIso(),
   }).eq("id", userId);
-  await sb().from("sessions").delete().eq("user_id", userId);
-  await clearLoginLock(userId);
+  if (error) redirect("/admin/pengguna?error=db");
+  await invalidateAccess(userId, admin.id, user.full_name as string);
   await logActivity(admin.id, "update", "account", userId, `Mereset kode akses ${user.full_name}`);
   refresh();
-  revealCode(admin.id, userId, user.role as Role, code, `Kode akses baru untuk ${user.full_name}`);
+  const revealId = stageAccessCodeReveal(admin.id, {
+    raw: code.raw,
+    name: user.full_name as string,
+    phone: (user.phone as string) || null,
+    email: (user.email as string) || null,
+    role: user.role as Role,
+    note: "Kode akses dibuat acak oleh admin",
+  });
+  redirect(`/admin/pengguna?ok=reset&reveal=${revealId}`);
 }
 
 export async function unlockLoginAction(formData: FormData): Promise<void> {
@@ -241,7 +293,8 @@ export async function toggleAccountActiveAction(formData: FormData): Promise<voi
     if ((count ?? 0) === 0) redirect("/admin/pengguna?error=lastAdmin");
   }
 
-  await sb().from("users").update({ is_active: !user.is_active, updated_at: nowIso() }).eq("id", userId);
+  const { error } = await sb().from("users").update({ is_active: !user.is_active, updated_at: nowIso() }).eq("id", userId);
+  if (error) redirect("/admin/pengguna?error=db");
   if (user.is_active) await sb().from("sessions").delete().eq("user_id", userId);
   await logActivity(admin.id, "update", "account", userId, `${user.is_active ? "Menonaktifkan" : "Mengaktifkan"} akun ${user.full_name}`);
   refresh();
@@ -255,7 +308,8 @@ export async function toggleAccessCodeAction(formData: FormData): Promise<void> 
   const { data: user } = await sb().from("users").select("id, access_code_disabled, full_name").eq("id", userId).maybeSingle();
   if (!user) redirect("/admin/pengguna?error=notfound");
 
-  await sb().from("users").update({ access_code_disabled: !user.access_code_disabled, updated_at: nowIso() }).eq("id", userId);
+  const { error } = await sb().from("users").update({ access_code_disabled: !user.access_code_disabled, updated_at: nowIso() }).eq("id", userId);
+  if (error) redirect("/admin/pengguna?error=db");
   await sb().from("sessions").delete().eq("user_id", userId);
   await logActivity(admin.id, "update", "account", userId, `${user.access_code_disabled ? "Mengaktifkan" : "Menonaktifkan"} kode akses ${user.full_name}`);
   refresh();
@@ -275,9 +329,9 @@ export async function deleteAccountAction(formData: FormData): Promise<void> {
   }
 
   await closePjHistoryForUser(userId, admin.id);
-  // detach student row first (FK is set null but be explicit)
   await sb().from("students").update({ user_id: null, updated_at: nowIso() }).eq("user_id", userId);
-  await sb().from("users").delete().eq("id", userId);
+  const { error } = await sb().from("users").delete().eq("id", userId);
+  if (error) redirect("/admin/pengguna?error=db");
   await logActivity(admin.id, "delete", "account", userId, `Menghapus akun ${user.full_name}`);
   refresh();
   redirect("/admin/pengguna?ok=deleted");
