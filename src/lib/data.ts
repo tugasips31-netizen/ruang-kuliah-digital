@@ -262,8 +262,63 @@ const COURSE_SELECT = "id, semester_id, code, name, lecturer, day, start_time, e
 
 function sortCourses(courses: Course[]): Course[] {
   return [...courses].sort((a, b) => {
-    const da
-      if (q) query = query.or(`full_name.ilike.%${q}%,nim.ilike.%${q}%,email.ilike.%${q}%`);
+    const da = a.day ?? "Minggu";
+    const db = b.day ?? "Minggu";
+    if (da !== db) return da.localeCompare(db);
+    const ta = a.start_time ?? "23:59";
+    const tb = b.start_time ?? "23:59";
+    if (ta !== tb) return ta.localeCompare(tb);
+    return a.name.localeCompare(b.name, "id");
+  });
+}
+export async function getSemesters(): Promise<Semester[]> {
+  const { data } = await sb().from("semesters").select("*").order("is_active", { ascending: false }).order("created_at", { ascending: false });
+  return ((data ?? []) as Array<Record<string, unknown>>).map((r) => ({ ...(r as unknown as Semester), is_active: boolInt(r.is_active) }));
+}
+
+export async function getSemester(id: string): Promise<Semester | undefined> {
+  const { data } = await sb().from("semesters").select("*").eq("id", id).maybeSingle();
+  return data ? ({ ...(data as unknown as Semester), is_active: boolInt((data as Record<string, unknown>).is_active) } as Semester) : undefined;
+}
+
+export async function getActiveSemester(): Promise<Semester | undefined> {
+  const { data } = await sb().from("semesters").select("*").eq("is_active", true).limit(1).maybeSingle();
+  return data ? ({ ...(data as unknown as Semester), is_active: boolInt((data as Record<string, unknown>).is_active) } as Semester) : undefined;
+}
+
+export async function listPjUsers(): Promise<PjRow[]> {
+  const { data } = await sb().from("users").select("id, full_name, email, is_active, created_at").eq("role", "pj").order("full_name");
+  const users = (data ?? []) as Array<{ id: string; full_name: string; email: string; is_active: boolean; created_at: string }>;
+  if (users.length === 0) return [];
+  const ids = users.map((u) => u.id);
+  const { data: assignments } = await sb().from("pj_assignments").select("user_id, course:courses(name)").in("user_id", ids);
+  const map = new Map<string, string[]>();
+  for (const row of (assignments ?? []) as Array<{ user_id: string; course: { name: string } | { name: string }[] | null }>) {
+    const c = one(row.course as any) as { name?: string } | null;
+    if (!c?.name) continue;
+    const arr = map.get(row.user_id) ?? [];
+    arr.push(c.name);
+    map.set(row.user_id, arr);
+  }
+  return users.map((u) => ({
+    id: u.id,
+    full_name: u.full_name,
+    email: u.email,
+    is_active: boolInt(u.is_active),
+    created_at: u.created_at,
+    assigned_courses: (map.get(u.id) ?? []).join(", ") || null,
+  }));
+}
+
+export async function getPjCourseIds(userId: string): Promise<string[]> {
+  const { data } = await sb().from("pj_assignments").select("course_id").eq("user_id", userId);
+  return ((data ?? []) as Array<{ course_id: string }>).map((r) => r.course_id);
+}
+
+export async function listUserAccounts(search?: string): Promise<UserAccountRow[]> {
+  let query = sb().from("users").select("id, full_name, email, nim, phone, role, is_active, access_code_hint, access_code_disabled, access_code_updated_at, created_at");
+  const q = search?.trim();
+  if (q) query = query.or(`full_name.ilike.%${q}%,nim.ilike.%${q}%,email.ilike.%${q}%`);
   const { data } = await query.order("full_name");
   const rows = (data ?? []) as Array<Record<string, unknown>>;
   if (rows.length === 0) return [];
@@ -663,7 +718,7 @@ export async function listAnnouncements(options?: { courseId?: string | null; li
   const { data } = await query.order("created_at", { ascending: false });
   let rows = ((data ?? []) as Array<Record<string, unknown>>).map((r) => {
     const course = one(r.course as any) as { name?: string } | null;
-        const creator = one(r.creator as any) as { full_name?: string } | null;
+    const creator = one(r.creator as any) as { full_name?: string } | null;
     return {
       id: r.id as string, course_id: (r.course_id as string | null) ?? null, course_name: course?.name ?? null,
       title: r.title as string, content: r.content as string, priority: r.priority as AnnouncementRow["priority"],
@@ -873,7 +928,8 @@ export async function listRecoveryRequests(): Promise<RecoveryRequestRow[]> {
     return [];
   }
 }
-  
+
+
 export type NotificationPrefs = {
   push_enabled: boolean;
   task_reminders: boolean;
