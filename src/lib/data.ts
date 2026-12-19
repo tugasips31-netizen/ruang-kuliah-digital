@@ -262,7 +262,7 @@ const COURSE_SELECT = "id, semester_id, code, name, lecturer, day, start_time, e
 
 function sortCourses(courses: Course[]): Course[] {
   return [...courses].sort((a, b) => {
-        const da = a.day ?? "Minggu";
+    const da = a.day ?? "Minggu";
     const db = b.day ?? "Minggu";
     if (da !== db) return da.localeCompare(db);
     const ta = a.start_time ?? "23:59";
@@ -663,7 +663,7 @@ export async function getTask(id: string): Promise<TaskRow | undefined> {
     title: r.title as string, description: (r.description as string | null) ?? null,
     given_date: (r.given_date as string | null) ?? null, due_date: (r.due_date as string | null) ?? null,
     status: r.status as TaskRow["status"], attachment_id: (r.attachment_id as string | null) ?? null,
-        attachment_name: attachment?.original_name ?? null, attachment_size: (attachment?.size as number | null) ?? null,
+    attachment_name: attachment?.original_name ?? null, attachment_size: (attachment?.size as number | null) ?? null,
     created_by_name: creator?.full_name ?? null, created_at: r.created_at as string, updated_at: r.updated_at as string,
   };
 }
