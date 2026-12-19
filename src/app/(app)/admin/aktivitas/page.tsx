@@ -13,7 +13,7 @@ export default async function AdminActivityPage() {
   const activity = await listActivity(200);
   return (
     <div className="space-y-5">
-      <PageHeader eyebrow="Administrasi" title="Aktivitas" description="Jejak perubahan data dan aktivitas penting di sistem." />
+      <PageHeader scene="admin" eyebrow="Administrasi" title="Aktivitas" description="Jejak perubahan data dan aktivitas penting di sistem." />
       <SectionCard title="Riwayat aktivitas" description="Paling baru di atas." icon={History}>
         {activity.length ? (
           <div className="space-y-3">
